@@ -4,7 +4,7 @@
     "release_prefix": "truecaller-trusted-caller-id",
     "type": "BUNDLE", 
     "arch": "arm64-v8a + armeabi",
-    "dpi": "120-640dpi",
+    "dpi": "480-640dpi",
     "package" : "com.truecaller",
     "version" : ""
 }
