@@ -4,7 +4,7 @@
     "release_prefix": "twitter",
     "type": "BUNDLE", 
     "arch": "",
-    "dpi": "120-640dpi",
+    "dpi": "480-640dpi",
     "package" : "com.twitter.android",
     "version" : ""
 }
