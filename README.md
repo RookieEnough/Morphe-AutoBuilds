@@ -158,6 +158,22 @@ Apps with a pinned `version` in their app config are never rebuilt by store
 changes. The version-agnostic flag is written by the first build after this
 change and carried forward in `manifest.json` from then on.
 
+The patching CLI (`morphe-cli` / `revanced-cli`) is **not** part of an app's
+signature: it is re-downloaded on every build anyway, and it publishes several
+releases a day, so tracking it rebuilt the whole catalog daily while patches and
+app versions were unchanged. Set `TOOL_SIGNATURE=minor` to rebuild once per CLI
+major.minor, or `TOOL_SIGNATURE=exact` for the old behaviour.
+
+### Build identity (versionCode)
+
+Mirrors publish several uploads under one version *name*. The patch CLI prints
+the exact builds it supports (`… [versionCodes: ARM64_V8A=385811006] …`); a
+download whose `versionCode` differs is rejected with a logged reason and the
+next source is tried, instead of patching it and silently applying 0 patches.
+APKPure entries are filtered by their reported build *before* downloading.
+`src/utils.py:read_version_code` reads the manifest from a standalone APK or
+from the base APK inside an XAPK/APKM bundle.
+
 ### GitLab release updates
 
 [`scripts/gitlab_publish_release.py`](scripts/gitlab_publish_release.py) updates

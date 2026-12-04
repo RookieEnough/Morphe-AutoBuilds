@@ -198,6 +198,7 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
     candidates: list[str] = []
     used_method = None
     compat_errors: list[Exception] = []
+    mismatches: list[str] = []
     for method in download_methods:
         try:
             apk_path, ver, cands = method(app_name, str(cli), str(patches), arch)
@@ -234,6 +235,23 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             downloader.record_rejected_abis(abis)
             apk_path.unlink(missing_ok=True)
             continue
+        # Mirrors publish several uploads under one version *name*. The patch
+        # CLI declares the exact versionCode it was built against, and patching
+        # a different upload silently applies 0 patches. Reject the wrong build
+        # here so the next source (or the next ABI) gets a chance.
+        expected_code = utils.preferred_version_code(arch)
+        actual_code = utils.read_version_code(apk_path)
+        if expected_code and actual_code and actual_code != expected_code:
+            logging.warning(
+                f"Discarding download from {method.__name__} for {app_name} {ver}: "
+                f"build versionCode {actual_code} but the patches target "
+                f"{expected_code}; trying next source"
+            )
+            mismatches.append(
+                f"{method.__name__}: versionCode {actual_code} (patches need {expected_code})"
+            )
+            apk_path.unlink(missing_ok=True)
+            continue
         input_apk, version, candidates = apk_path, ver, cands
         used_method = method
         # Record how the version was chosen (latest store vs patch-declared)
@@ -244,6 +262,19 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
     if input_apk is None or not used_method or not version:
         logging.error(f"❌ Failed to download APK for {app_name}")
         logging.error("All download sources failed. Skipping this app.")
+        expected = utils.preferred_version_code(arch)
+        if mismatches and expected:
+            # Every source offered a build the patches do not target. Say so
+            # plainly instead of the generic "no download" message: the fix is
+            # upstream (a mirror publishing the declared build), not in CI.
+            detail = "; ".join(mismatches[:6])
+            raise RuntimeError(
+                f"No source has the build the patches target for {app_name} "
+                f"({arch}): patches declare versionCode {expected}, but every "
+                f"reachable source served a different upload ({detail}). "
+                f"Patch the build for versionCode {expected} or wait for a "
+                f"patch update aimed at an available build."
+            )
         if compat_errors and len(compat_errors) == len(download_methods):
             # Every source rejected the package as unsupported: surface the
             # clear error instead of a generic "no download" so the patch

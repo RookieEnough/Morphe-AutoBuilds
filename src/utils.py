@@ -1,4 +1,5 @@
 import json
+import io
 import os
 import re
 import shutil
@@ -814,6 +815,79 @@ def has_required_abis(path: Path, arch: str | None) -> tuple[bool, set[str]]:
     if not abis:
         return True, abis
     return required_abis_for_arch(arch).issubset(abis), abis
+
+
+_VERSION_CODE_ATTR_RES_ID = 0x0101021B
+
+
+def _axml_version_code(data: bytes) -> int | None:
+    """Read ``android:versionCode`` from a binary AndroidManifest.xml."""
+    import struct
+
+    if len(data) < 8 or struct.unpack_from("<HHI", data)[0] != 0x0003:
+        return None
+    version_index = None
+    offset = 8
+    while offset + 8 <= len(data):
+        kind, header, size = struct.unpack_from("<HHI", data, offset)
+        if header < 8 or size < header or offset + size > len(data):
+            return None
+        if kind == 0x0180:  # resource map: attribute-name index -> resource id
+            for index in range((size - header) // 4):
+                value = struct.unpack_from("<I", data, offset + header + index * 4)[0]
+                if value == _VERSION_CODE_ATTR_RES_ID:
+                    version_index = index
+        elif kind == 0x0102:  # first start element (the <manifest> root)
+            extension = offset + header
+            start, width, count = struct.unpack_from("<HHH", data, extension + 8)
+            if width:
+                for index in range(count):
+                    attribute = extension + start + index * width
+                    if attribute + 20 > len(data):
+                        break
+                    _ns, name, _raw, _vsize, _res, vtype, value = struct.unpack_from(
+                        "<IIIHBBI", data, attribute
+                    )
+                    if version_index is not None and name == version_index and vtype in (0x10, 0x11):
+                        return int(value)
+            return None
+        offset += size
+    return None
+
+
+def read_version_code(path) -> int | None:
+    """Return the native ``versionCode`` of an APK or split bundle.
+
+    Mirrors publish several uploads under one version *name* (different rollout
+    builds). The patch CLI declares the exact ``versionCodes:`` it was built
+    against, so callers use this to reject a download that is the right version
+    string but the wrong build.
+
+    A standalone APK carries the manifest at its root; an XAPK/APKM/APKS bundle
+    carries it inside the base APK, which is read here too. Returns None when no
+    manifest can be found (no evidence -> never reject on None).
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            if "AndroidManifest.xml" in names:
+                return _axml_version_code(archive.read("AndroidManifest.xml"))
+            nested_apks = [n for n in names if n.lower().endswith(".apk")]
+            # base.apk first, then the shortest names (the base split).
+            nested_apks.sort(key=lambda n: (not n.lower().endswith("base.apk"), len(n)))
+            for name in nested_apks:
+                try:
+                    nested = zipfile.ZipFile(io.BytesIO(archive.read(name)))
+                except Exception:
+                    continue
+                if "AndroidManifest.xml" not in nested.namelist():
+                    continue
+                code = _axml_version_code(nested.read("AndroidManifest.xml"))
+                if code is not None:
+                    return code
+    except Exception:
+        return None
+    return None
 
 
 def combine_bundles(paths: list[Path], out_path: Path) -> Path | None:
