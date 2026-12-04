@@ -199,6 +199,7 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
     used_method = None
     compat_errors: list[Exception] = []
     mismatches: list[str] = []
+    declared_code: int | None = None
     for method in download_methods:
         try:
             apk_path, ver, cands = method(app_name, str(cli), str(patches), arch)
@@ -239,7 +240,7 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
         # CLI declares the exact versionCode it was built against, and patching
         # a different upload silently applies 0 patches. Reject the wrong build
         # here so the next source (or the next ABI) gets a chance.
-        expected_code = utils.preferred_version_code(arch)
+        expected_code = utils.preferred_version_code(arch, ver)
         actual_code = utils.read_version_code(apk_path)
         if expected_code and actual_code and actual_code != expected_code:
             logging.warning(
@@ -250,6 +251,7 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             mismatches.append(
                 f"{method.__name__}: versionCode {actual_code} (patches need {expected_code})"
             )
+            declared_code = expected_code
             apk_path.unlink(missing_ok=True)
             continue
         input_apk, version, candidates = apk_path, ver, cands
@@ -262,7 +264,7 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
     if input_apk is None or not used_method or not version:
         logging.error(f"❌ Failed to download APK for {app_name}")
         logging.error("All download sources failed. Skipping this app.")
-        expected = utils.preferred_version_code(arch)
+        expected = declared_code or utils.preferred_version_code(arch)
         if mismatches and expected:
             # Every source offered a build the patches do not target. Say so
             # plainly instead of the generic "no download" message: the fix is
@@ -600,6 +602,37 @@ def _build_arches_with_fallback(app_name: str, source: str, arches: list[str]) -
     return built_apks
 
 
+def resolve_build_arches(app_name: str, source: str, arch_config: list, requested: str = "") -> list[str]:
+    """Decide which architectures to build for one (app, source).
+
+    ``arch-config.json`` is the build plan; a manual run may still ask for a
+    specific architecture. When it asks for one the app is not configured for
+    (the manual workflow defaults to ``universal``), the configured set wins:
+    publishing an unplanned architecture adds a release asset the planner never
+    tracks, i.e. a duplicate of the app that is never updated or pruned.
+    """
+    configured = None
+    for config in arch_config or []:
+        if config.get("app_name") == app_name and config.get("source") == source:
+            configured = config.get("arches") or ["universal"]
+            break
+
+    requested = (requested or "").strip()
+    if requested and configured:
+        known = {downloader.normalize_arch(a) for a in configured}
+        if downloader.normalize_arch(requested) in known:
+            return [requested]
+        logging.warning(
+            f"{app_name}/{source} is configured for {configured}, not {requested!r}; "
+            f"building {configured} instead so the release stays consistent with "
+            f"the build plan"
+        )
+        return configured
+    if requested:
+        return [requested]
+    return configured or ["universal"]
+
+
 def main():
     app_name = getenv("APP_NAME")
     source = getenv("SOURCE")
@@ -613,13 +646,8 @@ def main():
     if arch_config_path.exists():
         with open(arch_config_path) as f:
             arch_config = json.load(f)
-        
-        # Find arches for this app
-        arches = [(getenv("ARCH") or "universal").strip()]
-        for config in arch_config:
-            if not getenv("ARCH") and config["app_name"] == app_name and config["source"] == source:
-                arches = config["arches"]
-                break
+
+        arches = resolve_build_arches(app_name, source, arch_config, getenv("ARCH") or "")
         
         built_apks = _build_arches_with_fallback(app_name, source, arches)
         

@@ -223,31 +223,68 @@ _VERSION_CODE_ARCH = {
     "x86_64": "x86_64",
     "x86": "x86",
 }
-_supported_version_codes: dict[str, int] = {}
+# version -> {arch: versionCode}, as declared by the patch CLI.
+_version_codes: dict[str, dict[str, int]] = {}
+_VERSION_LINE_RE = re.compile(
+    r"(?P<version>\d[\w.+()\-]*)\s*\[versionCodes:\s*(?P<codes>[^\]]+)\]"
+)
 
 
 def remember_version_codes(cli_output: str) -> None:
-    """Record the ABI -> versionCode pairs the patch CLI declares.
+    """Record the version -> ABI -> versionCode table the patch CLI prints.
 
-    Morphe CLI prints e.g. ``588.0.0.42.55 [versionCodes: ARM64_V8A=707615136,
-    ARMEABI_V7A=707615135] (123 patches)``. A store can publish several builds
-    for one version string (different uploads/rollouts), and only the declared
-    versionCode is the build the patches were made against. Mirrors use this to
-    pick the matching variant instead of whichever row happens to be first.
+    Morphe CLI prints one line per supported version, for example::
+
+        6.7.8 [versionCodes: ARM64_V8A=5454, ARMEABI_V7A=5454] (1 patch)
+        6.7.9 [versionCodes: ARM64_V8A=5455, ARMEABI_V7A=5455] (1 patch)
+
+    Codes are per version, not per app: comparing a 6.7.8 download against the
+    6.7.9 code would reject a perfectly good build.
     """
-    _supported_version_codes.clear()
-    for abi, code in _VERSION_CODE_RE.findall(cli_output or ""):
-        arch = _VERSION_CODE_ARCH.get(abi.lower())
-        if arch:
-            _supported_version_codes[arch] = int(code)
+    _version_codes.clear()
+    for match in _VERSION_LINE_RE.finditer(cli_output or ""):
+        version = match.group("version").strip()
+        codes: dict[str, int] = {}
+        for abi, code in _VERSION_CODE_RE.findall(match.group("codes")):
+            arch = _VERSION_CODE_ARCH.get(abi.lower())
+            if arch:
+                codes[arch] = int(code)
+        if version and codes:
+            _version_codes[version] = codes
 
 
-def preferred_version_code(arch: str | None) -> int | None:
-    """Return the patch-declared versionCode for ``arch``, if the CLI reported one."""
+def _codes_for_version(version: str | None) -> dict[str, int] | None:
+    if not version:
+        return None
+    direct = _version_codes.get(version.strip())
+    if direct is not None:
+        return direct
+    target = normalize_version(version)
+    if not target:
+        return None
+    for known, codes in _version_codes.items():
+        if normalize_version(known) == target:
+            return codes
+    return None
+
+
+def preferred_version_code(arch: str | None, version: str | None = None) -> int | None:
+    """Return the patch-declared versionCode for ``arch`` at ``version``.
+
+    Returns None when the CLI declared nothing for that version or ABI. Without
+    an explicit ``version`` the answer is only given when every declared version
+    agrees on the code; otherwise None (no evidence, callers must not reject).
+    """
     normalized = (arch or "universal").strip().lower()
     if normalized in ("universal", "noarch", ""):
         normalized = "arm64-v8a"
-    return _supported_version_codes.get(normalized)
+
+    codes = _codes_for_version(version)
+    if codes is not None:
+        return codes.get(normalized)
+
+    known = {c[normalized] for c in _version_codes.values() if normalized in c}
+    return known.pop() if len(known) == 1 else None
 
 
 def get_supported_versions(package_name: str, cli: str, patches: str) -> Optional[list[str]]:

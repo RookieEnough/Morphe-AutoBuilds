@@ -122,6 +122,55 @@ def test_reads_version_code_from_a_split_bundle(tmp=".vc-test4"):
         work.rmdir()
 
 
+def test_version_codes_are_per_version_not_per_app():
+    """Tasker declares 6.7.8=5454 and 6.7.9=5455; each must compare to its own."""
+    utils.remember_version_codes(
+        "Most common compatible versions:\n"
+        "\t6.7.8 [versionCodes: ARM64_V8A=5454, ARMEABI_V7A=5454] (1 patch)\n"
+        "\t6.7.9 [versionCodes: ARM64_V8A=5455, ARMEABI_V7A=5455] (1 patch)"
+    )
+    try:
+        assert utils.preferred_version_code("arm64-v8a", "6.7.8") == 5454
+        assert utils.preferred_version_code("arm64-v8a", "6.7.9") == 5455
+        assert utils.preferred_version_code("universal", "6.7.9") == 5455
+        # An undeclared version has no evidence, so nothing may be rejected.
+        assert utils.preferred_version_code("arm64-v8a", "9.9.9") is None
+        # Without a version the answer is ambiguous, so also None.
+        assert utils.preferred_version_code("arm64-v8a") is None
+    finally:
+        utils.remember_version_codes("")
+
+
+def test_single_version_output_still_resolves_without_it():
+    utils.remember_version_codes(
+        "452.1.0.53.64 [versionCodes: ARM64_V8A=385811006, ARMEABI_V7A=385811005] (65 patches)"
+    )
+    try:
+        assert utils.preferred_version_code("arm64-v8a") == 385811006
+        assert utils.preferred_version_code("arm64-v8a", "452.1.0.53.64") == 385811006
+        assert utils.preferred_version_code("armeabi-v7a", "452.1.0.53.64") == 385811005
+    finally:
+        utils.remember_version_codes("")
+
+
+def test_resolve_build_arches_follows_the_build_plan():
+    from src import __main__ as pipeline
+
+    config = [
+        {"app_name": "instagram", "source": "piko", "arches": ["arm64-v8a"]},
+        {"app_name": "youtube-music", "source": "morphe", "arches": ["arm64-v8a", "armeabi-v7a"]},
+    ]
+    # Scheduled run: the configured set.
+    assert pipeline.resolve_build_arches("instagram", "piko", config, "") == ["arm64-v8a"]
+    # Manual run asking for a configured arch: honoured.
+    assert pipeline.resolve_build_arches("instagram", "piko", config, "arm64-v8a") == ["arm64-v8a"]
+    # Manual run asking for an unplanned arch: the plan wins (no orphan asset).
+    assert pipeline.resolve_build_arches("instagram", "piko", config, "universal") == ["arm64-v8a"]
+    # App not in the plan at all: the request is honoured.
+    assert pipeline.resolve_build_arches("other", "src", config, "universal") == ["universal"]
+    assert pipeline.resolve_build_arches("other", "src", config, "") == ["universal"]
+
+
 def main():
     tests = [
         value

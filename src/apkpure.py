@@ -166,22 +166,22 @@ def _entry_version_code(entry: dict) -> int | None:
     return None
 
 
-def _prefer_declared_build(entries: list, target_arch: str) -> list:
+def _prefer_declared_build(entries: list, target_arch: str, version: str | None = None) -> list:
     """Order entries so the build the patch CLI declares comes first.
 
     Mirrors publish several uploads under one version name (e.g. Instagram
     452.1.0.53.64 as both 385811006 and 385914456). Patching the wrong upload
     applies zero patches, so an entry whose version_code equals the declared one
-    wins.
+    wins. The declared code is per version, so ``version`` must be passed.
     """
-    preferred = utils.preferred_version_code(target_arch)
+    preferred = utils.preferred_version_code(target_arch, version)
     if not preferred:
         return entries
     matching = [e for e in entries if _entry_version_code(e) == preferred]
     return matching or entries
 
 
-def _filter_declared_build(entries: list, target_arch: str) -> list:
+def _filter_declared_build(entries: list, target_arch: str, version: str | None = None) -> list:
     """Drop entries whose reported build is not the one the patches target.
 
     Unlike ``_prefer_declared_build`` this refuses to fall back: when the API
@@ -189,7 +189,7 @@ def _filter_declared_build(entries: list, target_arch: str) -> list:
     would be wasted (a ~200 MB XAPK) only to apply zero patches. Entries that
     report no build number are kept, since there is no evidence to reject them.
     """
-    preferred = utils.preferred_version_code(target_arch)
+    preferred = utils.preferred_version_code(target_arch, version)
     if not preferred:
         return entries
     known = [e for e in entries if _entry_version_code(e) is not None]
@@ -209,7 +209,7 @@ def _api_match(versions, version: str, target_arch: str = "universal"):
         if _version_name_matches((v.get("version_name") or "").strip(), version)
         and _entry_matches_arch(v, target_arch)
     ]
-    matches = _prefer_declared_build(matches, target_arch)
+    matches = _prefer_declared_build(matches, target_arch, version)
     for v in matches:
         if _api_download_url(v):
             return v
@@ -241,7 +241,7 @@ def get_download_links(version: str, app_name: str, config: str) -> list[str]:
             if _version_name_matches((v.get("version_name") or "").strip(), version)
             and _entry_matches_arch(v, target_arch)
         ]
-        matched = _filter_declared_build(matched, target_arch)
+        matched = _filter_declared_build(matched, target_arch, version)
         for v in matched:
             dl = _api_download_url(v)
             if dl and dl not in urls:
@@ -256,7 +256,7 @@ def get_download_links(version: str, app_name: str, config: str) -> list[str]:
             logging.info(f"APKPure API: {len(urls)} variant download(s) for {app_name} v{version}")
             return urls
         _record_unmatched_abis(versions, version, target_arch)
-        preferred = utils.preferred_version_code(target_arch)
+        preferred = utils.preferred_version_code(target_arch, version)
         available = sorted({_entry_version_code(v) for v in matched if _entry_version_code(v)})
         if preferred and available and preferred not in available:
             logging.warning(

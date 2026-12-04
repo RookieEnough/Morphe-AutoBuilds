@@ -804,7 +804,10 @@ def get_download_link(version: str, app_name: str, config: dict, arch: str = Non
         # Cell text runs together (e.g. "...707615136Download"), so digits must
         # only be bounded by other digits, not by \b.
         codes = [int(n) for n in re.findall(r"(?<!\d)\d{6,10}(?!\d)", row_text)]
-        preferred = utils.preferred_version_code(target_arch)
+        # Use the version as the CLI reported it: `version` has already been
+        # stripped of variant/build suffixes further up, which would miss the
+        # declared versionCode table.
+        preferred = utils.preferred_version_code(target_arch, original_version)
         if preferred and preferred in codes:
             return -10**12
         return -(max(codes) if codes else 0)
