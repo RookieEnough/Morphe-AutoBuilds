@@ -138,6 +138,20 @@ Located in the `apps/` directory. Example for `apps/apkmirror/youtube.json`:
 
 ```
 
+### When an app cannot be built
+
+Patch authors name the exact build they support (`versionCodes: …`). Mirrors
+often publish a *different* upload under the same version string, and some patch
+sources drop apps entirely. Neither is a pipeline defect, so:
+
+* the nightly run **skips** that app with a `⚠️ SKIPPED <app>: …` block naming
+  the required versionCode and what each source offered, keeps the previously
+  published APK in place, and the job still succeeds;
+* manual runs set `STRICT_BUILD=true`, so the job fails when you ask for one
+  app and it cannot be produced.
+
+This means a red build now means a real pipeline problem, not upstream churn.
+
 ### Update detection
 
 `scripts/check_app_updates.py` rebuilds an app when any of these is true:

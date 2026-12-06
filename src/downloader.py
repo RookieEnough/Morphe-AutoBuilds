@@ -24,6 +24,17 @@ class UnknownPatchCompatibilityError(ValueError):
     of falling back to latest."""
 
 
+class UpstreamUnavailableError(RuntimeError):
+    """No reachable source offers the exact build the patches were made for.
+
+    Patch authors name specific versionCodes; mirrors often serve a different
+    upload under the same version string. Nothing in this repository can fix
+    that - it clears up when a mirror publishes the build or the patches move
+    to an available one - so the nightly run reports it and keeps the previous
+    APK instead of failing the whole job.
+    """
+
+
 _rejected_abis: set[str] = set()
 
 # Build-target preference order. A universal APK installs on every device, so

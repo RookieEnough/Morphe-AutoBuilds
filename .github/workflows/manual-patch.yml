@@ -103,6 +103,9 @@ jobs:
           ARCH: ${{ inputs.architecture }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FLARESOLVERR_URL: http://localhost:8192/v1
+          # You asked for this one app: an upstream gap should fail loudly here
+          # instead of being reported as a skip like in the nightly run.
+          STRICT_BUILD: "true"
         run: |
           echo "🔧 Building ${{ inputs.app_name }} with ${{ inputs.source }} for ${{ inputs.architecture }} architecture..."
           python -m src

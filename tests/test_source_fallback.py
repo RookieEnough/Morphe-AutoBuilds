@@ -89,6 +89,55 @@ def test_one_unsupported_source_does_not_abort_the_others():
     assert len(calls) == len(METHOD_NAMES), "the pipeline must try every source"
 
 
+def test_upstream_gap_is_skipped_not_failed_on_scheduled_runs():
+    """A patch author naming an unavailable build must not redden the nightly run."""
+    import os
+    from unittest import mock as _mock
+
+    called = {}
+
+    def upstream(*args, **kwargs):
+        called["yes"] = True
+        raise downloader.UpstreamUnavailableError("patches need 707615136, mirrors have 707615134")
+
+    with _mock.patch.object(pipeline, "_build_arches_with_fallback", upstream), \
+         _mock.patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("STRICT_BUILD", None)
+        built = pipeline._build_or_skip("facebook", "hushfacebook", ["universal"])
+    assert built == []
+    assert called.get("yes")
+
+
+def test_upstream_gap_still_fails_when_strict():
+    import os
+    from unittest import mock as _mock
+
+    def upstream(*args, **kwargs):
+        raise downloader.UpstreamUnavailableError("patches need 707615136")
+
+    with _mock.patch.object(pipeline, "_build_arches_with_fallback", upstream), \
+         _mock.patch.dict(os.environ, {"STRICT_BUILD": "true"}):
+        try:
+            pipeline._build_or_skip("facebook", "hushfacebook", ["universal"])
+        except downloader.UpstreamUnavailableError:
+            pass
+        else:
+            raise AssertionError("manual runs must fail loudly")
+    os.environ.pop("STRICT_BUILD", None)
+
+
+def test_unsupported_package_is_skipped_on_scheduled_runs():
+    import os
+    from unittest import mock as _mock
+
+    def unsupported(*args, **kwargs):
+        raise downloader.UnknownPatchCompatibilityError("no supported versions")
+
+    with _mock.patch.object(pipeline, "_build_arches_with_fallback", unsupported):
+        os.environ.pop("STRICT_BUILD", None)
+        assert pipeline._build_or_skip("app", "src", ["universal"]) == []
+
+
 def main():
     tests = [
         value
