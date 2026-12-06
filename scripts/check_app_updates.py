@@ -450,6 +450,70 @@ def _fetch_bundle_signature(bundle_url: str) -> str:
 _source_sig_cache: Dict[str, str] = {}
 
 
+_TOOL_REPO_RE = re.compile(r"(?:^|[-/])cli$", re.IGNORECASE)
+
+
+def _is_tool_entry(entry: dict) -> bool:
+    """True for build-tool entries (the patching CLI jar), not patch bundles.
+
+    Every source also lists the CLI it runs with. The CLI ships several
+    releases a day and its default-branch SHA moves on every push, so treating
+    it as patch content rebuilt the entire catalog daily while the patches and
+    app versions were unchanged.
+    """
+    repo = str(entry.get("repo") or "").strip()
+    return bool(repo) and bool(_TOOL_REPO_RE.search(repo))
+
+
+def _tool_signature_part(entry: dict, tag: str, provider: str) -> str:
+    """Signature contribution of a tool entry, per ``TOOL_SIGNATURE`` policy.
+
+    ``ignore`` (default): the tool never triggers a rebuild - it is fetched
+    fresh whenever a patch/app change does trigger one.
+    ``minor``: rebuild once per CLI major.minor (e.g. 2.6.x), ignoring patch
+    releases and commit churn.
+    ``exact``: full release+commit signature (the old, very noisy behaviour).
+    """
+    mode = (os.environ.get("TOOL_SIGNATURE") or "ignore").strip().lower()
+    if mode not in ("minor", "exact"):
+        return ""
+    user, repo = entry.get("user"), entry.get("repo")
+    if not (user and repo):
+        return ""
+    full = fetch_repo_signature(user, repo, tag, provider)
+    if mode == "exact":
+        return f"tool:{user}/{repo}@{full}"
+    match = re.match(r"v?(\d+)\.(\d+)", full.split("@", 1)[0])
+    minor = f"{match.group(1)}.{match.group(2)}" if match else full.split("@", 1)[0]
+    return f"tool:{user}/{repo}@{minor}"
+
+
+def _without_tool_segments(sig: str, keep_policy_parts: bool = False) -> str:
+    """Drop tool segments from a signature.
+
+    Manifests written before the tool policy change embed the CLI's release and
+    commit tokens in every entry (``<user>/<repo>-cli@<tag>@...``). Normalising
+    the *stored* value lets the policy take effect without one last full-catalog
+    rebuild. Segments this policy produced itself (``tool:...``) are preserved
+    for the incoming signature so ``minor``/``exact`` modes still work.
+    """
+    kept = []
+    for part in str(sig or "").split(";"):
+        if not part:
+            continue
+        head = part.split("@", 1)[0]
+        is_policy_tool = head.startswith("tool:")
+        repo = head.split(":", 1)[-1]
+        if is_policy_tool:
+            if keep_policy_parts:
+                kept.append(part)
+            continue
+        if _TOOL_REPO_RE.search(repo):
+            continue
+        kept.append(part)
+    return ";".join(kept)
+
+
 def get_source_signature(source: str) -> str:
     """Combine release signatures of every repo declared in sources/<source>.json
     into a single deterministic string."""
@@ -498,6 +562,14 @@ def get_source_signature(source: str) -> str:
             # keeps the signature honest about what gets downloaded.
             has_github = bool(entry.get("user") and entry.get("repo"))
             has_project = bool(entry.get("project"))
+            if _is_tool_entry(entry):
+                # Build tooling (morphe-cli / revanced-cli), not patch content.
+                # It is re-downloaded on every build anyway, so a tool release
+                # must not invalidate every app's cache entry.
+                tool_part = _tool_signature_part(entry, tag, provider)
+                if tool_part:
+                    parts.append(tool_part)
+                continue
             if provider == "gitlab" and has_project:
                 project = entry.get("project")
                 parts.append(f"gitlab:{project}@{fetch_repo_signature('', project, tag, provider)}")
@@ -787,6 +859,22 @@ def _is_unreliable_source_sig(sig: str) -> bool:
     )
 
 
+def _apk_belongs_to_app(apk_name: str, app: str) -> bool:
+    """True when a manifest APK name is really this app's build output.
+
+    Manifests written before the build-record fix can point at files that came
+    with a patch source (e.g. ``hush-unpacker-0.25.0.apk`` recorded as Facebook's
+    build) or at raw mirror downloads. Carrying those over would publish them as
+    the app's update, so treat them as "no APK recorded" and rebuild instead.
+    """
+    if not apk_name or not app:
+        return False
+    return (
+        apk_name.lower().startswith(f"{app.lower()}-")
+        and extract_version_from_filename(apk_name) != ""
+    )
+
+
 def _recover_apk_from_release(app: str, arch: str, existing_apks: List[str]) -> str:
     a = (app or "").lower()
     rarch = (arch or "").lower()
@@ -846,10 +934,17 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
         cur_app_ver = load_app_config_version(app)            # '' if 'latest'
         cur_src_sig = get_source_signature(src)
         old = old_entries.get(mkey)
-        old_src_sig = (old or {}).get("source_sig", "")
+        old_src_sig = _without_tool_segments((old or {}).get("source_sig", ""))
+        cur_src_sig = _without_tool_segments(cur_src_sig, keep_policy_parts=True)
         if old and old_src_sig and _is_unreliable_source_sig(cur_src_sig):
             cur_src_sig = old_src_sig
         carried_apk = (old or {}).get("apk", "")
+        if carried_apk and not _apk_belongs_to_app(carried_apk, app):
+            logging.warning(
+                f"  {app}/{src}: ignoring manifest APK {carried_apk!r}; it is not "
+                f"a build output of {app}"
+            )
+            carried_apk = ""
         # built_version is the version actually shipped in the carried APK
         # (populated post-build by record_build.py -> merge_manifest.py). Carry
         # it forward so we can compare it against the store's newest version.
@@ -876,6 +971,12 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
             # apk filename is filled in *after* build by the workflow; for now
             # carry over whatever the old manifest had so we know what to keep.
             "apk": carried_apk,
+            # Persisted by merge_manifest.py after a successful build: how the
+            # builder chose the version (store "latest" for version-agnostic
+            # patches, or a patch-declared version). Carried forward so the
+            # planner keeps applying the right rebuild rule.
+            "version_agnostic": bool((old or {}).get("version_agnostic", False)),
+            "version_mode": (old or {}).get("version_mode", ""),
             # Preserved verbatim; refreshed by the merge step after each build.
             "built_version": old_built_ver,
         }
@@ -926,6 +1027,19 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
                     logging.debug(
                         f"  {app}/{src}: no patches-list JSON available; "
                         f"relying on source-signature for rebuild detection"
+                    )
+
+            # Version-agnostic patches: the builder shipped the store's newest
+            # version, so a new app release (no patch change) must trigger a
+            # rebuild. Only entries that were actually built that way are
+            # compared, which prevents version-pinned apps from rebuilding on
+            # every store bump (the loop the old unconditional fallback caused).
+            if (not cur_app_ver and old_built_ver
+                    and (old or {}).get("version_agnostic")):
+                store_latest = fetch_latest_app_version(app)
+                if store_latest and _is_newer_version(store_latest, old_built_ver):
+                    reasons.append(
+                        f"app-updated: built {old_built_ver!r} -> store {store_latest!r}"
                     )
             old_apk = carried_apk
             if old_apk and old_apk not in existing_apk_set:

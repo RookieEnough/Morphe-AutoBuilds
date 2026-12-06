@@ -1,4 +1,5 @@
 import json
+import io
 import os
 import re
 import shutil
@@ -135,6 +136,10 @@ def run_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Tool output can contain non-UTF-8 bytes (Java console encoding, app
+        # names with accents such as "Pokécardex"). Never let a stray byte turn
+        # into UnicodeDecodeError and abort a build.
+        errors="replace",
         shell=shell
     )
 
@@ -197,6 +202,91 @@ def get_highest_version(versions: list[str]) -> str | None:
             highest_version = v
     return highest_version
 
+def _reports_no_compatible_versions(output: str) -> bool:
+    """True when the patch CLI explicitly reports that it has nothing for the app.
+
+    Morphe/ReVanced print e.g. ``No compatible versions found in: patches.mpp``
+    when no patch in the bundle targets the queried package. That is a definite
+    "unsupported", not "patches are version-agnostic": building the store's
+    latest in that case can only produce an APK that no patch applies to.
+    """
+    return re.search(r"no compatible versions", output or "", re.IGNORECASE) is not None
+
+
+_VERSION_CODE_RE = re.compile(
+    r"(ARM64_V8A|ARMEABI_V7A|ARMEABI|x86_64|x86)\s*=\s*(\d+)", re.IGNORECASE
+)
+_VERSION_CODE_ARCH = {
+    "arm64_v8a": "arm64-v8a",
+    "armeabi_v7a": "armeabi-v7a",
+    "armeabi": "armeabi",
+    "x86_64": "x86_64",
+    "x86": "x86",
+}
+# version -> {arch: versionCode}, as declared by the patch CLI.
+_version_codes: dict[str, dict[str, int]] = {}
+_VERSION_LINE_RE = re.compile(
+    r"(?P<version>\d[\w.+()\-]*)\s*\[versionCodes:\s*(?P<codes>[^\]]+)\]"
+)
+
+
+def remember_version_codes(cli_output: str) -> None:
+    """Record the version -> ABI -> versionCode table the patch CLI prints.
+
+    Morphe CLI prints one line per supported version, for example::
+
+        6.7.8 [versionCodes: ARM64_V8A=5454, ARMEABI_V7A=5454] (1 patch)
+        6.7.9 [versionCodes: ARM64_V8A=5455, ARMEABI_V7A=5455] (1 patch)
+
+    Codes are per version, not per app: comparing a 6.7.8 download against the
+    6.7.9 code would reject a perfectly good build.
+    """
+    _version_codes.clear()
+    for match in _VERSION_LINE_RE.finditer(cli_output or ""):
+        version = match.group("version").strip()
+        codes: dict[str, int] = {}
+        for abi, code in _VERSION_CODE_RE.findall(match.group("codes")):
+            arch = _VERSION_CODE_ARCH.get(abi.lower())
+            if arch:
+                codes[arch] = int(code)
+        if version and codes:
+            _version_codes[version] = codes
+
+
+def _codes_for_version(version: str | None) -> dict[str, int] | None:
+    if not version:
+        return None
+    direct = _version_codes.get(version.strip())
+    if direct is not None:
+        return direct
+    target = normalize_version(version)
+    if not target:
+        return None
+    for known, codes in _version_codes.items():
+        if normalize_version(known) == target:
+            return codes
+    return None
+
+
+def preferred_version_code(arch: str | None, version: str | None = None) -> int | None:
+    """Return the patch-declared versionCode for ``arch`` at ``version``.
+
+    Returns None when the CLI declared nothing for that version or ABI. Without
+    an explicit ``version`` the answer is only given when every declared version
+    agrees on the code; otherwise None (no evidence, callers must not reject).
+    """
+    normalized = (arch or "universal").strip().lower()
+    if normalized in ("universal", "noarch", ""):
+        normalized = "arm64-v8a"
+
+    codes = _codes_for_version(version)
+    if codes is not None:
+        return codes.get(normalized)
+
+    known = {c[normalized] for c in _version_codes.values() if normalized in c}
+    return known.pop() if len(known) == 1 else None
+
+
 def get_supported_versions(package_name: str, cli: str, patches: str) -> Optional[list[str]]:
     """Return the app versions the patch bundle declares compatibility with.
 
@@ -247,12 +337,22 @@ def get_supported_versions(package_name: str, cli: str, patches: str) -> Optiona
     # args, missing patches, etc.) so we can decide what to do.
     output = run_process(cmd, capture=True, silent=True, check=False)
 
+    # Morphe CLI omits disabled-by-default patches and experimental targets
+    # unless -u (--count-unused-patches) and -x (--include-experimental) are passed.
+    if is_morphe_cli and (not output or len(output.splitlines()) <= 2):
+        retry_out = run_process([*cmd, "-u", "-x"], capture=True, silent=True, check=False)
+        if retry_out and len(retry_out.splitlines()) > 2:
+            retry_first = retry_out.splitlines()[0].strip().lower()
+            if 'usage:' not in retry_first and 'unmatched argument' not in retry_first and 'error' not in retry_first:
+                output = retry_out
+
     if not output:
         logging.warning("No output returned from list-versions command")
         return None
 
     lines = output.splitlines()
     logging.info(f"CLI raw output lines: {lines}")
+    remember_version_codes(output)
 
     # Detect CLI error/usage output (wrong syntax, unrecognized args, etc.)
     first_line = lines[0].strip().lower()
@@ -261,6 +361,12 @@ def get_supported_versions(package_name: str, cli: str, patches: str) -> Optiona
         return None
 
     if len(lines) <= 2:
+        if _reports_no_compatible_versions(output):
+            logging.warning(
+                f"Patch bundle reports no compatible versions for {package_name}; "
+                "treating the app as unsupported instead of building a stock APK"
+            )
+            return None
         logging.warning("Output has no version lines")
         return []
 
@@ -290,7 +396,7 @@ def get_supported_versions(package_name: str, cli: str, patches: str) -> Optiona
                 "list-patches",
                 "--with-packages",
                 "--with-versions",
-                patches,
+                "--patches", patches,
             ]
             alt_out = run_process(alt_cmd, capture=True, silent=True, check=False) or ""
             derived: list[str] = []
@@ -306,6 +412,12 @@ def get_supported_versions(package_name: str, cli: str, patches: str) -> Optiona
             pass
 
     if not versions:
+        if _reports_no_compatible_versions(output):
+            logging.warning(
+                f"Patch bundle reports no compatible versions for {package_name}; "
+                "treating the app as unsupported instead of building a stock APK"
+            )
+            return None
         logging.warning("No supported versions found")
         return []
 
@@ -323,13 +435,19 @@ def get_supported_version(package_name: str, cli: str, patches: str) -> Optional
     versions = get_supported_versions(package_name, cli, patches)
     return versions[0] if versions else None
 
+def _sanitize_filename(name: str) -> str:
+    """Replace OS-reserved characters so titles like 'SoundCloud: ...' work cross-platform."""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', unquote(name)).strip(" .")
+    return cleaned or "download.apk"
+
+
 def extract_filename(response, fallback_url=None) -> str:
     cd = response.headers.get('content-disposition')
     if cd:
         _, params = parse_header(cd)
         filename = params.get('filename') or params.get('filename*')
         if filename:
-            return unquote(filename)
+            return _sanitize_filename(filename)
 
     parsed = urlparse(response.url)
     query_params = parse_qs(parsed.query)
@@ -338,10 +456,10 @@ def extract_filename(response, fallback_url=None) -> str:
         _, params = parse_header(unquote(rcd[0]))
         filename = params.get('filename') or params.get('filename*')
         if filename:
-            return unquote(filename)
+            return _sanitize_filename(filename)
 
     path = urlparse(fallback_url or response.url).path
-    return unquote(Path(path).name)
+    return _sanitize_filename(Path(path).name)
 
 def gh_api_request(endpoint: str) -> dict:
     """Make a GitHub API request using the 'gh' CLI as it handles tokens more robustly in Actions"""
@@ -473,6 +591,23 @@ def detect_codeberg_release(user: str, repo: str, tag: str) -> dict:
         raise ValueError(f"Unexpected Codeberg release response shape for {user}/{repo}/{tag}")
     return normalize_release(data.get("tag_name"), data.get("published_at"), data.get("assets") or [])
 
+def _select_release_by_tag(releases: list[dict], tag: str, user: str, repo: str) -> dict:
+    """Pick the matching newest release dict for '', 'dev', or 'prerelease'."""
+    if not releases:
+        raise ValueError(f"No releases found for {user}/{repo}")
+    if tag == "":
+        return max(releases, key=lambda x: x['created_at'])
+    if tag == "dev":
+        devs = [r for r in releases if 'dev' in r['tag_name'].lower()]
+        if not devs:
+            raise ValueError(f"No dev release found for {user}/{repo}")
+        return max(devs, key=lambda x: x['created_at'])
+    pres = [r for r in releases if r['prerelease']]
+    if not pres:
+        raise ValueError(f"No prerelease found for {user}/{repo}")
+    return max(pres, key=lambda x: x['created_at'])
+
+
 def detect_github_release(user: str, repo: str, tag: str) -> dict:
     if tag == "latest":
         release_lookup = "latest"
@@ -499,23 +634,7 @@ def detect_github_release(user: str, repo: str, tag: str) -> dict:
                     if not isinstance(data, list):
                         # Handle case where API might return a single object (unlikely for /releases)
                         data = [data]
-                        
-                    if not data:
-                        raise ValueError(f"No releases found for {user}/{repo}")
-                    
-                    if tag == "":
-                        release = max(data, key=lambda x: x['created_at'])
-                    elif tag == "dev":
-                        devs = [r for r in data if 'dev' in r['tag_name'].lower()]
-                        if not devs:
-                            raise ValueError(f"No dev release found for {user}/{repo}")
-                        release = max(devs, key=lambda x: x['created_at'])
-                    else:
-                        pres = [r for r in data if r['prerelease']]
-                        if not pres:
-                            raise ValueError(f"No prerelease found for {user}/{repo}")
-                        release = max(pres, key=lambda x: x['created_at'])
-                    return release
+                    return _select_release_by_tag(data, tag, user, repo)
                 else:
                     data = gh_api_request(f"repos/{user}/{repo}/releases/tags/{tag}")
                     return data
@@ -526,6 +645,9 @@ def detect_github_release(user: str, repo: str, tag: str) -> dict:
                 if tag == "latest":
                     release = repo_obj.get_latest_release()
                     return release.raw_data
+                if tag in ["", "dev", "prerelease"]:
+                    releases = [r.raw_data for r in repo_obj.get_releases()[:20]]
+                    return _select_release_by_tag(releases, tag, user, repo)
                 return repo_obj.get_release(tag).raw_data
                     
         except Exception as e:
@@ -561,22 +683,30 @@ def detect_source_type(cli_file: Path, patches_file: Path) -> str:
     return "unknown"
 
 
-def strip_zip_entries(zip_path: Path, patterns: list[str]) -> None:
-    """Strip matching file patterns from a ZIP archive in a cross-platform way."""
+def strip_zip_entries(zip_path: Path, patterns: list[str]) -> bool:
+    """Strip matching file patterns from a ZIP archive; return True if modified."""
     if not zip_path or not zip_path.exists():
-        return
+        return False
+
+    import fnmatch
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zin:
+            if not any(any(fnmatch.fnmatch(item.filename, p) for p in patterns) for item in zin.infolist()):
+                return False
+    except Exception as e:
+        logging.debug(f"Failed inspecting zip before strip: {e}")
+        return False
 
     if shutil.which("zip"):
         try:
             run_process(["zip", "--delete", str(zip_path)] + patterns, silent=True, check=False)
-            return
+            return True
         except Exception:
             pass
 
     # Pure Python fallback using zipfile
     temp_zip = zip_path.with_suffix(".tmp.zip")
     try:
-        import fnmatch
         modified = False
         with zipfile.ZipFile(zip_path, 'r') as zin:
             with zipfile.ZipFile(temp_zip, 'w', compression=zin.compression) as zout:
@@ -588,12 +718,13 @@ def strip_zip_entries(zip_path: Path, patterns: list[str]) -> None:
         if modified:
             zip_path.unlink()
             temp_zip.rename(zip_path)
-        else:
-            temp_zip.unlink(missing_ok=True)
+            return True
+        temp_zip.unlink(missing_ok=True)
     except Exception as e:
         logging.debug(f"Failed to strip zip entries: {e}")
         if temp_zip.exists():
             temp_zip.unlink(missing_ok=True)
+    return False
 
 
 def check_apk_integrity(apk_path: Path) -> bool:
@@ -701,6 +832,99 @@ def download_abis(path: Path) -> set[str]:
     except Exception:
         pass
     return abis
+
+
+def required_abis_for_arch(arch: str | None) -> set[str]:
+    """Return the native ABI set required for a target build architecture."""
+    normalized = (arch or "universal").strip() or "universal"
+    if normalized in ("universal", "noarch"):
+        return {"arm64-v8a"}
+    return {normalized}
+
+
+def has_required_abis(path: Path, arch: str | None) -> tuple[bool, set[str]]:
+    """Check whether ``path`` satisfies ``arch`` based on observable native ABIs.
+
+    Empty ABI set means no native libraries were detected (noarch/Java-only
+    or libraries inside a nested base APK), which is accepted per ``download_abis``.
+    """
+    abis = download_abis(path)
+    if not abis:
+        return True, abis
+    return required_abis_for_arch(arch).issubset(abis), abis
+
+
+_VERSION_CODE_ATTR_RES_ID = 0x0101021B
+
+
+def _axml_version_code(data: bytes) -> int | None:
+    """Read ``android:versionCode`` from a binary AndroidManifest.xml."""
+    import struct
+
+    if len(data) < 8 or struct.unpack_from("<HHI", data)[0] != 0x0003:
+        return None
+    version_index = None
+    offset = 8
+    while offset + 8 <= len(data):
+        kind, header, size = struct.unpack_from("<HHI", data, offset)
+        if header < 8 or size < header or offset + size > len(data):
+            return None
+        if kind == 0x0180:  # resource map: attribute-name index -> resource id
+            for index in range((size - header) // 4):
+                value = struct.unpack_from("<I", data, offset + header + index * 4)[0]
+                if value == _VERSION_CODE_ATTR_RES_ID:
+                    version_index = index
+        elif kind == 0x0102:  # first start element (the <manifest> root)
+            extension = offset + header
+            start, width, count = struct.unpack_from("<HHH", data, extension + 8)
+            if width:
+                for index in range(count):
+                    attribute = extension + start + index * width
+                    if attribute + 20 > len(data):
+                        break
+                    _ns, name, _raw, _vsize, _res, vtype, value = struct.unpack_from(
+                        "<IIIHBBI", data, attribute
+                    )
+                    if version_index is not None and name == version_index and vtype in (0x10, 0x11):
+                        return int(value)
+            return None
+        offset += size
+    return None
+
+
+def read_version_code(path) -> int | None:
+    """Return the native ``versionCode`` of an APK or split bundle.
+
+    Mirrors publish several uploads under one version *name* (different rollout
+    builds). The patch CLI declares the exact ``versionCodes:`` it was built
+    against, so callers use this to reject a download that is the right version
+    string but the wrong build.
+
+    A standalone APK carries the manifest at its root; an XAPK/APKM/APKS bundle
+    carries it inside the base APK, which is read here too. Returns None when no
+    manifest can be found (no evidence -> never reject on None).
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            if "AndroidManifest.xml" in names:
+                return _axml_version_code(archive.read("AndroidManifest.xml"))
+            nested_apks = [n for n in names if n.lower().endswith(".apk")]
+            # base.apk first, then the shortest names (the base split).
+            nested_apks.sort(key=lambda n: (not n.lower().endswith("base.apk"), len(n)))
+            for name in nested_apks:
+                try:
+                    nested = zipfile.ZipFile(io.BytesIO(archive.read(name)))
+                except Exception:
+                    continue
+                if "AndroidManifest.xml" not in nested.namelist():
+                    continue
+                code = _axml_version_code(nested.read("AndroidManifest.xml"))
+                if code is not None:
+                    return code
+    except Exception:
+        return None
+    return None
 
 
 def combine_bundles(paths: list[Path], out_path: Path) -> Path | None:

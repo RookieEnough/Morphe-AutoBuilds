@@ -1,15 +1,15 @@
 [
     {
-      "name": "piko-patches"
+      "name": "morphe-patches"
     },
     {
       "user": "MorpheApp",
       "repo": "morphe-cli",
       "tag": "latest"
-    },
+   },
     {
-      "user": "crimera",
-      "repo": "piko-newx",
+      "user": "ihatenodejs",
+      "repo": "aidans-patches",
       "tag": "latest"
     }
 ]

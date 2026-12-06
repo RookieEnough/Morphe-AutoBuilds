@@ -13,6 +13,7 @@ from src import (
     apkcombo,
     apkfab,
     codeberg,
+    androidapksbox,
 )
 
 
@@ -22,38 +23,130 @@ class UnknownPatchCompatibilityError(ValueError):
     build with silently skipped patches, so the build must fail loudly instead
     of falling back to latest."""
 
+
+_rejected_abis: set[str] = set()
+
+# Build-target preference order. A universal APK installs on every device, so
+# it is always attempted first; arm64-v8a covers all current 64-bit devices and
+# is the next best; armeabi-v7a is the last resort (32-bit only devices, and the
+# single-ABI downloads some mirrors serve for a "universal" request).
+ARCH_PRIORITY = ("universal", "arm64-v8a", "armeabi-v7a")
+
+_ARCH_ALIASES = {
+    "arm-v7a": "armeabi-v7a",
+    "armv7": "armeabi-v7a",
+    "armv7a": "armeabi-v7a",
+    "arm64": "arm64-v8a",
+    "aarch64": "arm64-v8a",
+}
+
+# How the last download picked its app version. "latest" means the patches were
+# version-agnostic and the store's newest version was used, which the update
+# planner needs to know to rebuild when the app (not the patches) updates.
+_last_version_mode: str | None = None
+
+
+def set_version_mode(mode: str) -> None:
+    global _last_version_mode
+    _last_version_mode = mode
+
+
+def get_version_mode() -> str | None:
+    return _last_version_mode
+
+
+def normalize_arch(arch: str | None) -> str:
+    """Return a canonical architecture name (defaults to ``universal``)."""
+    value = (arch or "universal").strip().lower()
+    if not value:
+        return "universal"
+    return _ARCH_ALIASES.get(value, value)
+
+
+def fallback_arches(arch: str | None) -> list[str]:
+    """Return the build targets to try, in order, after ``arch`` fails.
+
+    ``universal`` degrades to ``arm64-v8a`` and then ``armeabi-v7a``;
+    ``arm64-v8a`` degrades to ``armeabi-v7a``. Unknown targets have no
+    fallback, so an explicitly requested architecture stays explicit.
+    """
+    value = normalize_arch(arch)
+    if value not in ARCH_PRIORITY:
+        return []
+    return list(ARCH_PRIORITY[ARCH_PRIORITY.index(value) + 1:])
+
+
+def clear_rejected_abis() -> None:
+    _rejected_abis.clear()
+
+
+def record_rejected_abis(abis) -> None:
+    for abi in abis or ():
+        norm = utils._normalize_abi(abi)
+        if norm in utils.KNOWN_ABIS and norm not in ("x86", "x86_64"):
+            _rejected_abis.add(norm)
+
+
+def get_rejected_abis() -> set[str]:
+    return set(_rejected_abis)
+
 def download_resource(url: str, name: str = None) -> Path:
-    res = session.get(url, stream=True)
-    res.raise_for_status()
-    final_url = res.url
+    last_error = None
+    for attempt in range(2):
+        filepath = Path(name) if name else None
+        try:
+            res = session.get(url, stream=True, timeout=180)
+            res.raise_for_status()
+            final_url = res.url
 
-    if not name:
-        name = utils.extract_filename(res, fallback_url=final_url)
+            if not name:
+                name = utils.extract_filename(res, fallback_url=final_url)
 
-    filepath = Path(name)
-    total_size = int(res.headers.get('content-length', 0))
-    downloaded_size = 0
+            filepath = Path(name)
+            total_size = int(res.headers.get('content-length', 0))
+            downloaded_size = 0
 
-    with filepath.open("wb") as file:
-        for chunk in res.iter_content(chunk_size=8192):
-            if chunk:
-                file.write(chunk)
-                downloaded_size += len(chunk)
+            with filepath.open("wb") as file:
+                for chunk in res.iter_content(chunk_size=8192):
+                    if chunk:
+                        file.write(chunk)
+                        downloaded_size += len(chunk)
 
-    logging.info(
-        f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
-    )
+            logging.info(
+                f"URL: {final_url} [{downloaded_size}/{total_size}] -> \"{filepath}\" [1]"
+            )
+            return filepath
+        except Exception as e:
+            last_error = e
+            if filepath and filepath.exists():
+                filepath.unlink(missing_ok=True)
+            if attempt == 0:
+                logging.warning(f"Download reset for {url} ({e}); retrying once...")
+                time.sleep(2)
+                continue
+            raise last_error
 
-    return filepath
+# Tools (CLI patches) are immutable within one build process. The ABI fallback
+# may call run_build several times, so cache them instead of re-downloading the
+# whole patch bundle for every architecture attempt.
+_required_cache: dict[str, tuple[list[Path], str]] = {}
+
 
 def download_required(source: str) -> tuple[list[Path], str]:
+    cached = _required_cache.get(source)
+    if cached and all(path.exists() for path in cached[0]):
+        logging.info(f"Reusing already downloaded tools for source {source}")
+        return list(cached[0]), cached[1]
+
     source_path = Path("sources") / f"{source}.json"
     with source_path.open() as json_file:
         repos_info = json.load(json_file)
 
     # Handle bundle format
     if isinstance(repos_info, dict) and "bundle_url" in repos_info:
-        return download_from_bundle(repos_info)
+        result = download_from_bundle(repos_info)
+        _required_cache[source] = (list(result[0]), result[1])
+        return result
     
     # Handle old list format
     name = repos_info[0]["name"]
@@ -83,6 +176,7 @@ def download_required(source: str) -> tuple[list[Path], str]:
             else:
                 downloaded_files.append(download_resource(asset_url))
 
+    _required_cache[source] = (list(downloaded_files), name)
     return downloaded_files, name
 
 def download_from_bundle(bundle_info: dict) -> tuple[list[Path], str]:
@@ -180,7 +274,7 @@ def download_platform(
                 config = json.load(json_file)
         else:
             # Fallback: search other platform config directories for this app
-            for other_platform in ["apkmirror", "uptodown", "apkpure", "aptoide", "github", "apkcombo", "apkfab"]:
+            for other_platform in ["apkmirror", "uptodown", "apkpure", "aptoide", "github", "apkcombo", "apkfab", "androidapksbox"]:
                 if other_platform == platform:
                     continue
                 other_path = Path("apps") / other_platform / f"{app_name}.json"
@@ -189,8 +283,19 @@ def download_platform(
                         with other_path.open() as json_file:
                             other_cfg = json.load(json_file)
                         if other_cfg.get("package"):
+                            aliases = []
+                            for p_dir in ["apkmirror", "uptodown", "apkpure", "aptoide", "apkcombo", "apkfab", "androidapksbox"]:
+                                p_file = Path("apps") / p_dir / f"{app_name}.json"
+                                if p_file.exists():
+                                    try:
+                                        p_data = json.loads(p_file.read_text(encoding="utf-8"))
+                                        if p_data.get("name") and p_data["name"] not in aliases:
+                                            aliases.append(p_data["name"])
+                                    except Exception:
+                                        pass
                             config = {
                                 "name": other_cfg.get("name", app_name),
+                                "aliases": aliases,
                                 "package": other_cfg["package"],
                                 "version": other_cfg.get("version", ""),
                                 "arch": other_cfg.get("arch", "universal"),
@@ -228,18 +333,23 @@ def download_platform(
         pinned = (config.get("version") or "").strip()
         if override_version:
             candidates = [override_version]
+            version_mode = "override"
         elif pinned:
             candidates = [pinned]
+            version_mode = "pinned"
         else:
             compat = utils.get_supported_versions(config["package"], cli, patches)
             if compat is None:
                 raise UnknownPatchCompatibilityError(
                     f"Cannot determine patch-compatible versions for {app_name} "
-                    f"(package {config['package']}); refusing to fall back to "
-                    f"latest to avoid shipping a build with silently skipped patches."
+                    f"(package {config['package']}): the patch bundle reports no "
+                    f"supported versions for it, or the CLI could not be queried. "
+                    f"Refusing to fall back to latest to avoid shipping a build "
+                    f"with silently skipped patches."
                 )
             elif compat:
                 candidates = compat
+                version_mode = "compat"
             else:
                 try:
                     latest = platform_module.get_latest_version(app_name, config)
@@ -247,6 +357,8 @@ def download_platform(
                     logging.debug(f"Could not get latest version for {app_name} on {platform}: {e}")
                     latest = None
                 candidates = [latest] if latest else []
+                version_mode = "latest"
+        set_version_mode(version_mode)
 
         last_error: Exception | None = None
         for version in candidates:
@@ -274,6 +386,20 @@ def download_platform(
                 filepath = _download_links(links)
                 if filepath is None:
                     raise ValueError(f"Failed to combine variant downloads for {app_name} version {version}")
+                filepath = utils.ensure_usable_apk(filepath, app_name, version)
+                if filepath is None:
+                    last_error = ValueError(f"Unusable download for {app_name} version {version}")
+                    continue
+                ok_abi, abis = utils.has_required_abis(filepath, arch)
+                if not ok_abi:
+                    logging.warning(
+                        f"Discarding download from {platform} for {app_name} v{version}: "
+                        f"it provides ABIs {sorted(abis)}, which do not cover {arch or 'universal'}; trying next candidate"
+                    )
+                    record_rejected_abis(abis)
+                    filepath.unlink(missing_ok=True)
+                    last_error = ValueError(f"Incompatible ABIs {sorted(abis)} for {app_name} v{version}")
+                    continue
                 return filepath, version, candidates
             except Exception as e:
                 last_error = e
@@ -362,6 +488,15 @@ def download_apkfab(
     override_version: str = None,
 ) -> tuple[Path | None, str | None, list[str]]:
     return download_platform(app_name, "apkfab", cli, patches, arch, override_version)
+
+def download_androidapksbox(
+    app_name: str,
+    cli: str,
+    patches: str,
+    arch: str = None,
+    override_version: str = None,
+) -> tuple[Path | None, str | None, list[str]]:
+    return download_platform(app_name, "androidapksbox", cli, patches, arch, override_version)
 
 def download_apkeditor() -> Path:
     max_retries = 3
