@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import urllib.request
 
 
@@ -47,8 +48,14 @@ def _is_cloudflare_challenge(status_code: int, text: str) -> bool:
     return any(m in text for m in markers)
 
 
-def solve(url: str, timeout: int = 60) -> dict | None:
-    """Solve Cloudflare challenge via FlareSolverr.
+def solve(url: str, timeout: int = 60, attempts: int = 2) -> dict | None:
+    """Solve a Cloudflare challenge via FlareSolverr.
+
+    The service is flaky under load: a single solve routinely answers HTTP 500
+    or times out even though a retry moments later succeeds. Because APKMirror
+    is the only source for some apps (Meta's exact Facebook uploads are not
+    mirrored anywhere else), giving up after one failed call loses the app for
+    the whole build, so retry a couple of times before reporting failure.
 
     Returns dict with 'html', 'cookies', 'user_agent', or None on failure.
     """
@@ -56,6 +63,20 @@ def solve(url: str, timeout: int = 60) -> dict | None:
         logging.debug("FlareSolverr not available, skipping bypass")
         return None
 
+    for attempt in range(max(1, attempts)):
+        result = _solve_once(url, timeout)
+        if result:
+            return result
+        if attempt < attempts - 1:
+            logging.info(
+                "FlareSolverr solve failed for %s (attempt %d/%d); retrying",
+                url, attempt + 1, attempts,
+            )
+            time.sleep(5 * (attempt + 1))
+    return None
+
+
+def _solve_once(url: str, timeout: int) -> dict | None:
     try:
         payload = json.dumps({
             "cmd": "request.get",

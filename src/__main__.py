@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import os
+import time
 from sys import exit
 from pathlib import Path
 from os import getenv
@@ -104,6 +105,14 @@ def _write_build_meta(version_mode: str | None) -> None:
         )
     except Exception as e:
         logging.warning(f"Could not write build_meta.json: {e}")
+
+
+def _apkmirror_blocked() -> bool:
+    """True when the last APKMirror attempt was stopped by Cloudflare."""
+    try:
+        return bool(downloader.apkmirror._blocked_by_cloudflare)
+    except Exception:
+        return False
 
 
 def run_build(app_name: str, source: str, arch: str = "universal") -> str:
@@ -213,6 +222,23 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
             logging.warning("Trying the next source (it may use a different package id).")
             compat_errors.append(exc)
             continue
+        if not apk_path and method is downloader.download_apkmirror and _apkmirror_blocked():
+            # APKMirror is the only source for some apps (Facebook's exact
+            # uploads are not mirrored anywhere else) and its failure here is a
+            # Cloudflare challenge, not a missing build. One clean second
+            # attempt usually gets through; without it a single blocked request
+            # loses the app for the whole run.
+            logging.warning(
+                "APKMirror was blocked by Cloudflare this attempt; retrying it "
+                "once before trying the remaining mirrors"
+            )
+            time.sleep(10)
+            try:
+                apk_path, ver, cands = method(app_name, str(cli), str(patches), arch)
+            except downloader.UnknownPatchCompatibilityError as exc:
+                logging.warning(f"{method.__name__}: {exc}")
+                compat_errors.append(exc)
+                continue
         if not apk_path:
             continue
         # A corrupt download must never reach the patcher: repair it, and if

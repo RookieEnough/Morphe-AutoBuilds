@@ -138,6 +138,36 @@ def test_unsupported_package_is_skipped_on_scheduled_runs():
         assert pipeline._build_or_skip("app", "src", ["universal"]) == []
 
 
+def test_apkmirror_is_retried_when_cloudflare_blocks_it():
+    """A blocked APKMirror must not cost the app its only source of Meta builds."""
+    import shutil as _shutil
+
+    attempts = []
+
+    def flaky_apkmirror(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            downloader.apkmirror._blocked_by_cloudflare = True
+            return None, None, []
+        downloader.apkmirror._blocked_by_cloudflare = False
+        return None, None, []
+
+    methods = {name: (lambda *a, **k: (None, None, [])) for name in METHOD_NAMES}
+    methods["download_apkmirror"] = flaky_apkmirror
+
+    tools = _fake_tools()
+    try:
+        with mock.patch.object(downloader, "download_required", lambda source: (tools, "src")), \
+             mock.patch.multiple(downloader, **methods), \
+             mock.patch.object(pipeline.time, "sleep", lambda *_: None):
+            pipeline.run_build("app", "src", "universal")
+    finally:
+        downloader.apkmirror._blocked_by_cloudflare = False
+        _shutil.rmtree(WORK, ignore_errors=True)
+
+    assert len(attempts) == 2, f"APKMirror should be attempted twice, got {len(attempts)}"
+
+
 def main():
     tests = [
         value
