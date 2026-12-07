@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       prune:
-        description: 'Also delete APKs the current manifest no longer references'
+        description: 'Delete APKs the current manifest no longer references (older app versions, retired sources, tool APKs)'
         type: boolean
-        default: false
+        default: true
 
 jobs:
   rebuild:

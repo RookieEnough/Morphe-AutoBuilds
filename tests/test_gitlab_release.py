@@ -325,6 +325,55 @@ def test_no_manifest_keeps_other_apps_untouched():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_prune_only_mode_deletes_unreferenced_assets():
+    """--prune-only cleans the live release without uploading anything."""
+    api = publish.gitlab_api
+    work = ROOT / ".prune-only-manifest.json"
+    work.write_text(json.dumps({"entries": {
+        "app|src|universal": {"apk": "app-universal-src-v2.apk"},
+    }}), encoding="utf-8")
+    deleted_links, deleted_files = [], []
+    links = [
+        {"id": 1, "name": "app-universal-src-v1.apk", "url": "u1"},
+        {"id": 2, "name": "app-universal-src-v2.apk", "url": "u2"},
+        {"id": 3, "name": "old-tool-1.0.apk", "url": "u3"},
+    ]
+    package = [
+        {"file_name": "app-universal-src-v1.apk"},
+        {"file_name": "app-universal-src-v2.apk"},
+        {"file_name": "old-tool-1.0.apk"},
+    ]
+
+    def fake_download(name, dest):
+        import shutil as _shutil
+        _shutil.copy(work, dest)
+        return Path(dest)
+
+    def fake_api(method, path, **kwargs):
+        if method == "PUT":
+            return FakeResponse(200, {})
+        raise AssertionError(f"unexpected {method} {path}")
+
+    try:
+        with mock.patch.object(api, "download_package_file", fake_download), \
+             mock.patch.object(api, "list_asset_links", lambda tag: [dict(l) for l in links]), \
+             mock.patch.object(api, "list_package_files", lambda: [dict(f) for f in package]), \
+             mock.patch.object(api, "delete_asset_link",
+                               lambda tag, i: deleted_links.append(i) or True), \
+             mock.patch.object(api, "delete_package_file",
+                               lambda n: deleted_files.append(n) or True), \
+             mock.patch.object(api, "dedupe_package_files", lambda: 0), \
+             mock.patch.object(api, "api", fake_api):
+            rc = publish.prune_to_manifest("latest")
+    finally:
+        work.unlink(missing_ok=True)
+
+    assert rc == 0
+    assert 1 in deleted_links and 3 in deleted_links
+    assert 2 not in deleted_links, "the manifest's current build must survive"
+    assert sorted(deleted_files) == ["app-universal-src-v1.apk", "old-tool-1.0.apk"]
+
+
 def main():
     tests = [
         value
