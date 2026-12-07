@@ -196,6 +196,18 @@ the GitLab `latest` release incrementally:
 * the `latest` tag is **never moved or deleted** during a publish — in GitLab
   that deletes the release and every asset link on it;
 * only the rebuilt APKs' links are added or replaced; other apps stay untouched;
+* APKs the current `manifest.json` no longer references are deleted — older
+  versions of rebuilt apps, leftovers from retired sources, and tool APKs — so
+  the release only ever holds one current build per tracked app/architecture;
+* the prune refuses to run if none of the kept APKs exist in the registry, so a
+  half-written manifest can never wipe the release;
+* a manual publish (no manifest in the bundle) only drops older versions of the
+  same app/arch/patch build, never other apps.
+
+To clean up immediately without waiting for the nightly run, dispatch
+*Rebuild GitLab Release Links* with `prune` enabled
+([rebuild-gitlab-links.yml](.github/workflows/rebuild-gitlab-links.yml)), which
+runs `gitlab_publish_release.py --prune-only`.
 * links lost by an earlier failed run are repaired from the package registry;
 * superseded versions of the *same* app/architecture/patch build are pruned, and
   duplicate package-registry entries are collapsed;

@@ -102,6 +102,55 @@ def prune_manifest_entries(manifest: Path, available: set[str]) -> int:
     return cleared
 
 
+def prune_to_manifest(tag: str) -> int:
+    """Delete APKs the current manifest no longer references, without uploading.
+
+    Maintenance mode for the nightly publisher's cleanup step: it removes older
+    versions of rebuilt apps, leftovers from retired sources and tool APKs, and
+    leaves every APK the manifest still points at untouched.
+    """
+    dest = Path("manifest.prune.json")
+    if gitlab_api.download_package_file("manifest.json", dest) is None:
+        logging.error("No manifest.json in the registry; nothing to prune against")
+        return 1
+    try:
+        managed = manifest_apk_names(dest)
+    finally:
+        dest.unlink(missing_ok=True)
+    if not managed:
+        logging.error("Manifest lists no APKs; refusing to prune")
+        return 1
+
+    links = link_map(tag)
+    pkg_apks = {f.get("file_name", "") for f in gitlab_api.list_package_files()
+                if f.get("file_name", "").endswith(".apk")}
+    if not (managed & pkg_apks):
+        logging.error("None of the manifest's APKs exist in the registry; refusing to prune")
+        return 1
+
+    stale_links = sorted(n for n in links if n.endswith(".apk") and n not in managed)
+    stale_files = sorted(n for n in pkg_apks if n not in managed)
+    logging.info(
+        "Keeping %d manifest APK(s); pruning %d file(s) and %d link(s)",
+        len(managed & pkg_apks), len(stale_files), len(stale_links),
+    )
+    for name in stale_links:
+        logging.info("Removing superseded asset link: %s", name)
+        gitlab_api.delete_asset_link(tag, links[name]["id"])
+    for name in stale_files:
+        logging.info("Deleting superseded package file: %s", name)
+        gitlab_api.delete_package_file(name)
+    gitlab_api.dedupe_package_files()
+
+    final_names = [l["name"] for l in gitlab_api.list_asset_links(tag)]
+    if final_names:
+        title, notes = build_release_notes(final_names)
+        gitlab_api.api("PUT", f"/releases/{tag}",
+                       json={"name": title, "description": notes}).raise_for_status()
+    logging.info("Prune complete: %d APK(s) remain", len(final_names))
+    return 0
+
+
 def build_release_notes(asset_names: list[str]) -> tuple[str, str]:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
     lines = ["# Morphe APKs - Auto Built (GitLab)", "", "## Available Apps", ""]
@@ -245,6 +294,9 @@ def main() -> int:
                     help="Kept for compatibility: publishing is always "
                          "incremental now, so other apps' assets are never "
                          "removed.")
+    ap.add_argument("--prune-only", action="store_true",
+                    help="Maintenance mode: delete APKs the current manifest no "
+                         "longer references. Ignores --apks-dir.")
     ap.add_argument("--rebuild-links", action="store_true",
                     help="Recovery mode: rebuild all release asset links from "
                          "package files. Ignores --apks-dir.")
@@ -256,6 +308,9 @@ def main() -> int:
 
     if args.rebuild_links:
         return rebuild_all_links(args.tag)
+
+    if args.prune_only:
+        return prune_to_manifest(args.tag)
 
     if args.verify_only:
         healthy, detail = verify_release_healthy(args.tag)
@@ -382,14 +437,54 @@ def main() -> int:
     if repaired:
         logging.info(f"Repaired {repaired} missing asset link(s)")
 
-    # 7. Remove superseded versions (same app/arch/patch identity only) from
-    # both the release and the package registry.
-    stale_links = superseded_apks(keep_apks, set(links))
+    # 7. Prune to the current set.
+    #
+    # manifest.json is the authoritative list of what each app should ship right
+    # now: check_app_updates carries an entry over (same apk name) when nothing
+    # changed, and merge_manifest rewrites it when a new build lands. So
+    # "referenced by the manifest, or uploaded by this run" is exactly the set
+    # to keep - every other APK is an older version of an app that has since
+    # been rebuilt, a leftover from a source/config that no longer exists, or a
+    # tool APK that was never an app build.
+    managed = manifest_apk_names(manifest) if manifest.exists() else set()
+    if managed and not (keep_apks & pkg_apks):
+        # Nothing we intend to keep actually exists in the registry: that means
+        # the manifest is stale or the uploads failed, not that every app is
+        # obsolete. Never wipe the release on that evidence.
+        logging.error(
+            "Refusing to prune: none of the %d APKs we would keep exist in the "
+            "package registry. Leaving the release untouched.",
+            len(keep_apks),
+        )
+        stale_links, stale_files = [], []
+    elif managed:
+        stale_links = sorted(
+            n for n in links if n.endswith(".apk") and n not in keep_apks
+        )
+        stale_files = sorted(n for n in pkg_apks if n not in keep_apks)
+        if not stale_links and not stale_files:
+            logging.info("No superseded APKs to prune")
+        else:
+            logging.info(
+                f"Pruning {len(stale_files)} superseded APK file(s) and "
+                f"{len(stale_links)} stale link(s); keeping {len(keep_apks)} "
+                f"current build(s) from {len(managed)} manifest reference(s)"
+            )
+    else:
+        # No manifest to trust (for example a single-app manual publish, which
+        # uploads one APK only). Fall back to the conservative rule: only drop
+        # an older version of the *same* app/arch/patch build.
+        logging.info(
+            "No manifest in this publish; pruning only older versions of the "
+            "same app/arch/patch build"
+        )
+        stale_links = superseded_apks(keep_apks, set(links))
+        stale_files = superseded_apks(keep_apks, pkg_apks)
+
     for name in stale_links:
         link = links.pop(name)
         logging.info(f"Removing superseded asset link: {name}")
         gitlab_api.delete_asset_link(args.tag, link["id"])
-    stale_files = superseded_apks(keep_apks, pkg_apks)
     for name in stale_files:
         logging.info(f"Deleting superseded package file: {name}")
         gitlab_api.delete_package_file(name)

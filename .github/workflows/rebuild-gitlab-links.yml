@@ -2,6 +2,11 @@ name: Rebuild GitLab Release Links
 
 on:
   workflow_dispatch:
+    inputs:
+      prune:
+        description: 'Also delete APKs the current manifest no longer references'
+        type: boolean
+        default: false
 
 jobs:
   rebuild:
@@ -29,3 +34,11 @@ jobs:
           fi
           echo "Token is set (length: ${#GITLAB_TOKEN})"
           python -u scripts/gitlab_publish_release.py --rebuild-links --tag latest 2>&1
+
+      - name: Prune superseded APKs
+        if: ${{ inputs.prune }}
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_PROJECT_ID: "88812153"
+        run: |
+          python -u scripts/gitlab_publish_release.py --prune-only --tag latest 2>&1

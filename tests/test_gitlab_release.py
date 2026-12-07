@@ -209,6 +209,122 @@ def test_publish_is_incremental_and_prunes_only_superseded():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _run_publish(work, links, package, manifest_entries=None, managed=None):
+    """Drive publish.main() against in-memory GitLab state; returns deletes."""
+    api = publish.gitlab_api
+    created, deleted_links, deleted_files = [], [], []
+    package = [dict(p) for p in package]
+    links = [dict(l) for l in links]
+
+    def fake_upload(path):
+        name = Path(path).name
+        package.append({"id": 900 + len(package), "file_name": name, "size": 1})
+        return f"url/{name}"
+
+    def fake_api(method, path, **kwargs):
+        if method in ("POST", "PUT") and path.endswith("/assets/links"):
+            created.append(kwargs["json"]["name"])
+            return FakeResponse(201, {"id": 500 + len(created)})
+        if method == "GET" and path.startswith("/releases/"):
+            return FakeResponse(200, {"name": "n", "description": "d"})
+        if method == "PUT" and path.startswith("/releases/"):
+            return FakeResponse(200, {})
+        raise AssertionError(f"unexpected call {method} {path}")
+
+    with mock.patch.object(api, "list_package_files", lambda: [dict(f) for f in package]), \
+         mock.patch.object(api, "list_asset_links", lambda tag: [dict(l) for l in links]), \
+         mock.patch.object(api, "upload_package_file", fake_upload), \
+         mock.patch.object(api, "delete_package_file",
+                           lambda n: deleted_files.append(n) or True), \
+         mock.patch.object(api, "delete_asset_link",
+                           lambda tag, i: deleted_links.append(i) or True), \
+         mock.patch.object(api, "dedupe_package_files", lambda: 0), \
+         mock.patch.object(api, "ensure_release", lambda *a, **k: {}), \
+         mock.patch.object(api, "package_file_url", lambda n: f"url/{n}"), \
+         mock.patch.object(api, "api", fake_api), \
+         mock.patch.object(sys, "argv", ["publish", "--apks-dir", str(work), "--merge"]):
+        rc = publish.main()
+    return rc, created, deleted_links, deleted_files
+
+
+def test_manifest_drives_pruning_of_older_versions():
+    """An app rebuilt to a new version must leave only the new APK behind."""
+    work = ROOT / ".publish-prune"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        (work / "app-universal-src-v2.0.apk").write_bytes(b"new")
+        (work / "manifest.json").write_text(json.dumps({
+            "entries": {
+                "app|src|universal": {"apk": "app-universal-src-v2.0.apk"},
+                "other|src|universal": {"apk": "other-universal-src-v9.apk"},
+            }
+        }), encoding="utf-8")
+        links = [
+            {"id": 1, "name": "app-universal-src-v1.0.apk", "url": "url/old"},
+            {"id": 2, "name": "other-universal-src-v9.apk", "url": "url/other"},
+        ]
+        package = [
+            {"id": 11, "file_name": "app-universal-src-v1.0.apk", "size": 1},
+            {"id": 12, "file_name": "other-universal-src-v9.apk", "size": 1},
+        ]
+        rc, created, deleted_links, deleted_files = _run_publish(work, links, package)
+
+        assert rc == 0
+        assert "app-universal-src-v2.0.apk" in created
+        assert 1 in deleted_links, "the old version's link must go"
+        assert "app-universal-src-v1.0.apk" in deleted_files
+        assert 2 not in deleted_links, "the unchanged app must keep its link"
+        assert "other-universal-src-v9.apk" not in deleted_files
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_pruning_refuses_when_nothing_kept_exists():
+    """A stale/half-written manifest must never wipe the registry."""
+    work = ROOT / ".publish-guard"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        (work / "manifest.json").write_text(json.dumps({
+            "entries": {"gone|src|universal": {"apk": "not-in-registry.apk"}}
+        }), encoding="utf-8")
+        links = [{"id": 1, "name": "keep-universal-src-v1.apk", "url": "url/k"}]
+        package = [{"id": 11, "file_name": "keep-universal-src-v1.apk", "size": 1}]
+        rc, created, deleted_links, deleted_files = _run_publish(work, links, package)
+
+        assert rc == 0
+        assert deleted_links == [], "must not delete links when the keep set is bogus"
+        assert deleted_files == []
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_no_manifest_keeps_other_apps_untouched():
+    """A single-app publish has no manifest: only same-identity old versions go."""
+    work = ROOT / ".publish-nomanifest"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    try:
+        (work / "app-universal-src-v2.0.apk").write_bytes(b"new")
+        links = [
+            {"id": 1, "name": "app-universal-src-v1.0.apk", "url": "url/old"},
+            {"id": 2, "name": "other-universal-src-v9.apk", "url": "url/other"},
+        ]
+        package = [
+            {"id": 11, "file_name": "app-universal-src-v1.0.apk", "size": 1},
+            {"id": 12, "file_name": "other-universal-src-v9.apk", "size": 1},
+        ]
+        rc, created, deleted_links, deleted_files = _run_publish(work, links, package)
+
+        assert rc == 0
+        assert 1 in deleted_links
+        assert 2 not in deleted_links, "unrelated apps must survive a manual publish"
+        assert "other-universal-src-v9.apk" not in deleted_files
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     tests = [
         value
