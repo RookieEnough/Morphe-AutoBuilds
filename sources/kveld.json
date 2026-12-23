@@ -1,0 +1,16 @@
+[
+    {
+        "name": "morphe-patches"
+    },
+    {
+        "user": "MorpheApp",
+        "repo": "morphe-cli",
+        "tag": "latest"
+    },
+    {
+        "provider": "codeberg",
+        "user": "kveld9",
+        "repo": "kveld-extra-morphe-patches",
+        "tag": "latest"
+    }
+]
