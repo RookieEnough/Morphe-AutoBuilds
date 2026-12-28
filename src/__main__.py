@@ -342,6 +342,17 @@ def run_build(app_name: str, source: str, arch: str = "universal") -> str:
                 f"Patch the build for versionCode {expected} or wait for a "
                 f"patch update aimed at an available build."
             )
+        if candidates:
+            # Every reachable source failed to serve a build for any of the
+            # patch-declared versions (for example all mirrors are behind an
+            # unsolvable Cloudflare challenge right now). Nothing in this
+            # repository can fix that; scheduled runs skip the app and keep the
+            # previous APK, manual runs still fail loudly via STRICT_BUILD.
+            raise downloader.UpstreamUnavailableError(
+                f"No reachable source offered a downloadable build for {app_name} "
+                f"({arch}); patches declare {', '.join(candidates[:6])}, but every "
+                f"source was unavailable or lacked those builds."
+            )
         return None
 
     # Try the downloaded version first, then (if available) older compatible

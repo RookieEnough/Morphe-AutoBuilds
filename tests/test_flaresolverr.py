@@ -60,6 +60,24 @@ def test_unavailable_service_is_not_retried():
     assert calls == [], "no point sleeping when the service is simply absent"
 
 
+def test_circuit_breaker_stops_repeated_failed_solves():
+    flaresolverr._reset_circuit_breaker()
+    calls = []
+
+    def always_fail(url, timeout):
+        calls.append(url)
+        return None
+
+    with mock.patch.object(flaresolverr, "_is_available", lambda: True), \
+         mock.patch.object(flaresolverr, "_solve_once", always_fail), \
+         mock.patch.object(flaresolverr.time, "sleep", lambda *_: None):
+        assert flaresolverr.solve("https://example.test/one") is None
+        assert len(calls) == 2
+        assert flaresolverr.solve("https://example.test/two") is None
+    assert len(calls) == 2, "the second URL must short-circuit while the breaker is open"
+    flaresolverr._reset_circuit_breaker()
+
+
 def test_get_with_bypass_returns_a_response_like_object():
     solved = {"html": "<html>page</html>", "cookies": {"cf": "1"}, "url": "https://x.test/"}
 
@@ -81,6 +99,7 @@ def main():
         if name.startswith("test_") and callable(value)
     ]
     for test in tests:
+        flaresolverr._reset_circuit_breaker()
         test()
         print(f"ok  {test.__name__}")
     print(f"\n{len(tests)} tests passed")

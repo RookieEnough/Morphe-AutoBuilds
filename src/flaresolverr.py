@@ -48,6 +48,22 @@ def _is_cloudflare_challenge(status_code: int, text: str) -> bool:
     return any(m in text for m in markers)
 
 
+# When FlareSolverr cannot solve challenges at all (e.g. its container answers
+# HTTP 500 after timing out for every URL), retrying it for every mirror and
+# every candidate version turned a single app build into a ~45 minute hang.
+# After one solve() has exhausted its own retries, skip the rest of this build.
+_BREAKER_THRESHOLD = 1
+_BREAKER_COOLDOWN_SECONDS = 600
+_consecutive_failures = 0
+_circuit_open_until = 0.0
+
+
+def _reset_circuit_breaker() -> None:
+    global _consecutive_failures, _circuit_open_until
+    _consecutive_failures = 0
+    _circuit_open_until = 0.0
+
+
 def solve(url: str, timeout: int = 60, attempts: int = 2) -> dict | None:
     """Solve a Cloudflare challenge via FlareSolverr.
 
@@ -59,6 +75,10 @@ def solve(url: str, timeout: int = 60, attempts: int = 2) -> dict | None:
 
     Returns dict with 'html', 'cookies', 'user_agent', or None on failure.
     """
+    global _consecutive_failures, _circuit_open_until
+    if time.time() < _circuit_open_until:
+        logging.debug("FlareSolverr circuit open; skipping bypass for %s", url)
+        return None
     if not _is_available():
         logging.debug("FlareSolverr not available, skipping bypass")
         return None
@@ -66,6 +86,8 @@ def solve(url: str, timeout: int = 60, attempts: int = 2) -> dict | None:
     for attempt in range(max(1, attempts)):
         result = _solve_once(url, timeout)
         if result:
+            _consecutive_failures = 0
+            _circuit_open_until = 0.0
             return result
         if attempt < attempts - 1:
             logging.info(
@@ -73,6 +95,14 @@ def solve(url: str, timeout: int = 60, attempts: int = 2) -> dict | None:
                 url, attempt + 1, attempts,
             )
             time.sleep(5 * (attempt + 1))
+    _consecutive_failures += 1
+    if _consecutive_failures >= _BREAKER_THRESHOLD:
+        _circuit_open_until = time.time() + _BREAKER_COOLDOWN_SECONDS
+        logging.warning(
+            "FlareSolverr failed %d time(s) in a row; skipping further browser "
+            "requests for %d minutes",
+            _consecutive_failures, _BREAKER_COOLDOWN_SECONDS // 60,
+        )
     return None
 
 
