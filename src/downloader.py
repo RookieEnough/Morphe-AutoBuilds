@@ -101,9 +101,16 @@ def record_rejected_abis(abis) -> None:
 def get_rejected_abis() -> set[str]:
     return set(_rejected_abis)
 
+# Release download hosts (notably Codeberg) occasionally answer with a
+# transient 502/504 or reset the connection. A single quick retry lost the
+# whole app build when both attempts hit the same short outage, so back off and
+# try a few times before giving up.
+_DOWNLOAD_ATTEMPTS = 4
+
+
 def download_resource(url: str, name: str = None) -> Path:
     last_error = None
-    for attempt in range(2):
+    for attempt in range(_DOWNLOAD_ATTEMPTS):
         filepath = Path(name) if name else None
         try:
             res = session.get(url, stream=True, timeout=180)
@@ -131,9 +138,13 @@ def download_resource(url: str, name: str = None) -> Path:
             last_error = e
             if filepath and filepath.exists():
                 filepath.unlink(missing_ok=True)
-            if attempt == 0:
-                logging.warning(f"Download reset for {url} ({e}); retrying once...")
-                time.sleep(2)
+            if attempt < _DOWNLOAD_ATTEMPTS - 1:
+                wait = 2 * (attempt + 1)
+                logging.warning(
+                    f"Download reset for {url} ({e}); retrying in {wait}s "
+                    f"({attempt + 2}/{_DOWNLOAD_ATTEMPTS})..."
+                )
+                time.sleep(wait)
                 continue
             raise last_error
 
@@ -426,6 +437,95 @@ def download_platform(
     except Exception as e:
         logging.error(f"Unexpected error: {e}")
         return None, None, []
+
+# Order mirrors are asked for a version. Kept in the same order as the
+# download_* methods in src/__main__.py.
+_CANDIDATE_PLATFORMS = (
+    "apkmirror",
+    "apkpure",
+    "aptoide",
+    "uptodown",
+    "apkfab",
+    "androidapksbox",
+    "github",
+    "codeberg",
+    "apkcombo",
+)
+
+
+def _platform_config(app_name: str, platform: str) -> dict | None:
+    path = Path("apps") / platform / f"{app_name}.json"
+    if not path.exists():
+        return None
+    try:
+        with path.open() as f:
+            config = json.load(f)
+    except Exception:
+        return None
+    return config if config.get("package") else None
+
+
+def resolve_candidate_versions(
+    app_name: str, cli: str, patches: str
+) -> tuple[list[str], str]:
+    """Resolve the versions to try once, highest priority first.
+
+    The app's pinned version wins; otherwise the patch CLI's compatible
+    versions are used, highest first; version-agnostic patches fall back to
+    the store's latest version. This mirrors the rules ``download_platform``
+    used to apply per source, but lets ``run_build`` try each version across
+    every mirror before accepting an older version from one mirror.
+    """
+    configs = []
+    for platform in _CANDIDATE_PLATFORMS:
+        config = _platform_config(app_name, platform)
+        if config:
+            configs.append((platform, config))
+    if not configs:
+        raise FileNotFoundError(
+            f"Config file not found for {app_name} on any supported platform"
+        )
+
+    for _, config in configs:
+        pinned = (config.get("version") or "").strip()
+        if pinned:
+            return [pinned], "pinned"
+
+    compat_by_package: dict[str, list[str] | None] = {}
+    saw_agnostic = False
+    for platform, config in configs:
+        package = config["package"]
+        if package not in compat_by_package:
+            compat_by_package[package] = utils.get_supported_versions(
+                package, cli, patches
+            )
+        compat = compat_by_package[package]
+        if compat is None:
+            continue
+        if compat:
+            return list(compat), "compat"
+        saw_agnostic = True
+        module = globals().get(platform)
+        get_latest = getattr(module, "get_latest_version", None)
+        if callable(get_latest):
+            try:
+                latest = get_latest(app_name, config)
+            except Exception as e:
+                logging.debug(
+                    f"Could not get latest version for {app_name} on {platform}: {e}"
+                )
+                latest = None
+            if isinstance(latest, str) and latest.strip():
+                return [latest.strip()], "latest"
+
+    if compat_by_package and all(v is None for v in compat_by_package.values()):
+        raise UnknownPatchCompatibilityError(
+            f"Cannot determine patch-compatible versions for {app_name}: the "
+            f"patch bundle reports no supported versions for its package(s), "
+            f"or the CLI could not be queried. Refusing to fall back to latest "
+            f"to avoid shipping a build with silently skipped patches."
+        )
+    return [], "latest" if saw_agnostic else ""
 
 # Update the specific download functions
 def download_apkmirror(
