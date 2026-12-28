@@ -1,0 +1,8 @@
+{
+    "arch": "arm64-v8a",
+    "dpi": "nodpi",
+    "name": "ibis-paint-x",
+    "package": "jp.ne.ibis.ibispaintx.app",
+    "type": "APKS",
+    "version": "14.1.8"
+}

@@ -1,400 +1,404 @@
 {
-  "patch_list": [
-    {
-      "app_name": "tiktok",
-      "source": "icysymmetra"
-    },
-    {
-      "app_name": "youtube",
-      "source": "morphe"
-    },
-    {
-      "app_name": "youtube-music",
-      "source": "morphe"
-    },
-    {
-      "app_name": "reddit",
-      "source": "morphe"
-    },
-    {
-      "app_name": "instagram",
-      "source": "piko"
-    },
-    {
-      "app_name": "pinterest",
-      "source": "hushpinterest"
-    },
-    {
-      "app_name": "soundcloud",
-      "source": "2kshoka"
-    },
-    {
-      "app_name": "lyfta",
-      "source": "kondratjev"
-    },
-    {
-      "app_name": "camscanner",
-      "source": "dyno"
-    },
-    {
-      "app_name": "macrofactor",
-      "source": "parideboy"
-    },
-    {
-      "app_name": "macrofactor-workout",
-      "source": "parideboy"
-    },
-    {
-      "app_name": "niagara",
-      "source": "d0nj"
-    },
-    {
-      "app_name": "lightroom",
-      "source": "mightymich"
-    },
-    {
-      "app_name": "pydroid",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "snorelab",
-      "source": "hyzor"
-    },
-    {
-      "app_name": "xrecorder",
-      "source": "rimixyz"
-    },
-    {
-      "app_name": "google-photos",
-      "source": "akash-photos"
-    },
-    {
-      "app_name": "disney-plus",
-      "source": "semicoloncolonel"
-    },
-    {
-      "app_name": "duolingo",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "google-news",
-      "source": "waylo"
-    },
-    {
-      "app_name": "messenger",
-      "source": "hushmessenger"
-    },
-    {
-      "app_name": "photomath",
-      "source": "devanced"
-    },
-    {
-      "app_name": "pixiv",
-      "source": "piracola"
-    },
-    {
-      "app_name": "prime-video",
-      "source": "semicoloncolonel"
-    },
-    {
-      "app_name": "proton-vpn",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "fotmob",
-      "source": "heval"
-    },
-    {
-      "app_name": "bussu",
-      "source": "trimpsuz"
-    },
-    {
-      "app_name": "rar",
-      "source": "rushiranpise"
-    },
-    {
-      "app_name": "strava",
-      "source": "rushiranpise"
-    },
-    {
-      "app_name": "tumblr",
-      "source": "hoomans"
-    },
-    {
-      "app_name": "threads",
-      "source": "chiggi"
-    },
-    {
-      "app_name": "crunchyroll",
-      "source": "gryphous"
-    },
-    {
-      "app_name": "icon-pack-studio",
-      "source": "devanced"
-    },
-    {
-      "app_name": "teuida",
-      "source": "suchi"
-    },
-    {
-      "app_name": "sofascore",
-      "source": "heval"
-    },
-    {
-      "app_name": "windy",
-      "source": "fakh"
-    },
-    {
-      "app_name": "calistree",
-      "source": "logm1lo"
-    },
-    {
-      "app_name": "webster",
-      "source": "educational"
-    },
-    {
-      "app_name": "chargeprice",
-      "source": "torben"
-    },
-    {
-      "app_name": "mapy",
-      "source": "rushiranpise"
-    },
-    {
-      "app_name": "telegram",
-      "source": "rahul9999xda"
-    },
-    {
-      "app_name": "park4night",
-      "source": "torben"
-    },
-    {
-      "app_name": "komoot",
-      "source": "rushiranpise"
-    },
-    {
-      "app_name": "hevy",
-      "source": "heval"
-    },
-    {
-      "app_name": "geocaching",
-      "source": "noams"
-    },
-    {
-      "app_name": "nova",
-      "source": "dropped"
-    },
-    {
-      "app_name": "ticktick",
-      "source": "paresh"
-    },
-    {
-      "app_name": "crex",
-      "source": "paresh"
-    },
-    {
-      "app_name": "documentscanner",
-      "source": "paresh"
-    },
-    {
-      "app_name": "eyecon",
-      "source": "paresh"
-    },
-    {
-      "app_name": "fing",
-      "source": "paresh"
-    },
-    {
-      "app_name": "lumina",
-      "source": "paresh"
-    },
-    {
-      "app_name": "mark",
-      "source": "paresh"
-    },
-    {
-      "app_name": "starsense",
-      "source": "paresh"
-    },
-    {
-      "app_name": "prompter",
-      "source": "paresh"
-    },
-    {
-      "app_name": "macrodroid",
-      "source": "paresh"
-    },
-    {
-      "app_name": "alarmo",
-      "source": "paresh"
-    },
-    {
-      "app_name": "vn",
-      "source": "paresh"
-    },
-    {
-      "app_name": "splitwise",
-      "source": "burgers"
-    },
-    {
-      "app_name": "trakt",
-      "source": "pixelpusher"
-    },
-    {
-      "app_name": "letterboxd",
-      "source": "mvaishak"
-    },
-    {
-      "app_name": "kakaotalk",
-      "source": "ample-dev"
-    },
-    {
-      "app_name": "mladinska",
-      "source": "blazskufca"
-    },
-    {
-      "app_name": "myfitnesspal",
-      "source": "heval"
-    },
-    {
-      "app_name": "smart_launcher",
-      "source": "heval"
-    },
-    {
-      "app_name": "podcast",
-      "source": "waylo"
-    },
-    {
-      "app_name": "solid",
-      "source": "xtra"
-    },
-    {
-      "app_name": "wps-office",
-      "source": "ginarena"
-    },
-    {
-      "app_name": "pokecardex",
-      "source": "almewty"
-    },
-    {
-      "app_name": "gamehub",
-      "source": "liaralabs"
-    },
-    {
-      "app_name": "dialer",
-      "source": "taknok"
-    },
-    {
-      "app_name": "windscribe",
-      "source": "rushiranpise-dev"
-    },
-    {
-      "app_name": "x-new",
-      "source": "piko-dev"
-    },
-    {
-      "app_name": "gboard",
-      "source": "jasonwu1994"
-    },
-    {
-      "app_name": "google-maps",
-      "source": "bearinmindcat"
-    },
-    {
-      "app_name": "facebook",
-      "source": "hushfacebook"
-    },
-    {
-      "app_name": "discord",
-      "source": "venus"
-    },
-    {
-      "app_name": "twitch",
-      "source": "seythegamer"
-    },
-    {
-      "app_name": "tasker",
-      "source": "kinos"
-    },
-    {
-      "app_name": "kicker",
-      "source": "pyflat"
-    },
-    {
-      "app_name": "viber",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "proton-mail",
-      "source": "hxreborn"
-    },
-    {
-      "app_name": "truecaller",
-      "source": "heval"
-    },
-    {
-      "app_name": "fxfile",
-      "source": "heval"
-    },
-    {
-      "app_name": "mirinae",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "ventusky",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "xodo",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "meme",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "hellochinese",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "nomone",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "wallcraft",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "pandora",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "mimo",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "icon-packer",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "my-expenses",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "avocards",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "cake",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "eggbun",
-      "source": "Hoo"
-    },
-    {
-      "app_name": "capcut",
-      "source": "kveld"
-    }
-  ]
+    "patch_list": [
+        {
+            "app_name": "tiktok",
+            "source": "icysymmetra"
+        },
+        {
+            "app_name": "youtube",
+            "source": "morphe"
+        },
+        {
+            "app_name": "youtube-music",
+            "source": "morphe"
+        },
+        {
+            "app_name": "reddit",
+            "source": "morphe"
+        },
+        {
+            "app_name": "instagram",
+            "source": "piko"
+        },
+        {
+            "app_name": "pinterest",
+            "source": "hushpinterest"
+        },
+        {
+            "app_name": "soundcloud",
+            "source": "2kshoka"
+        },
+        {
+            "app_name": "lyfta",
+            "source": "kondratjev"
+        },
+        {
+            "app_name": "camscanner",
+            "source": "dyno"
+        },
+        {
+            "app_name": "macrofactor",
+            "source": "parideboy"
+        },
+        {
+            "app_name": "macrofactor-workout",
+            "source": "parideboy"
+        },
+        {
+            "app_name": "niagara",
+            "source": "d0nj"
+        },
+        {
+            "app_name": "lightroom",
+            "source": "mightymich"
+        },
+        {
+            "app_name": "pydroid",
+            "source": "hxreborn"
+        },
+        {
+            "app_name": "snorelab",
+            "source": "hyzor"
+        },
+        {
+            "app_name": "xrecorder",
+            "source": "rimixyz"
+        },
+        {
+            "app_name": "google-photos",
+            "source": "akash-photos"
+        },
+        {
+            "app_name": "disney-plus",
+            "source": "semicoloncolonel"
+        },
+        {
+            "app_name": "duolingo",
+            "source": "hxreborn"
+        },
+        {
+            "app_name": "google-news",
+            "source": "waylo"
+        },
+        {
+            "app_name": "messenger",
+            "source": "hushmessenger"
+        },
+        {
+            "app_name": "photomath",
+            "source": "devanced"
+        },
+        {
+            "app_name": "pixiv",
+            "source": "piracola"
+        },
+        {
+            "app_name": "prime-video",
+            "source": "semicoloncolonel"
+        },
+        {
+            "app_name": "proton-vpn",
+            "source": "hxreborn"
+        },
+        {
+            "app_name": "fotmob",
+            "source": "heval"
+        },
+        {
+            "app_name": "bussu",
+            "source": "trimpsuz"
+        },
+        {
+            "app_name": "rar",
+            "source": "rushiranpise"
+        },
+        {
+            "app_name": "strava",
+            "source": "rushiranpise"
+        },
+        {
+            "app_name": "tumblr",
+            "source": "hoomans"
+        },
+        {
+            "app_name": "threads",
+            "source": "chiggi"
+        },
+        {
+            "app_name": "crunchyroll",
+            "source": "gryphous"
+        },
+        {
+            "app_name": "icon-pack-studio",
+            "source": "devanced"
+        },
+        {
+            "app_name": "teuida",
+            "source": "suchi"
+        },
+        {
+            "app_name": "sofascore",
+            "source": "heval"
+        },
+        {
+            "app_name": "windy",
+            "source": "fakh"
+        },
+        {
+            "app_name": "calistree",
+            "source": "logm1lo"
+        },
+        {
+            "app_name": "webster",
+            "source": "educational"
+        },
+        {
+            "app_name": "chargeprice",
+            "source": "torben"
+        },
+        {
+            "app_name": "mapy",
+            "source": "rushiranpise"
+        },
+        {
+            "app_name": "telegram",
+            "source": "rahul9999xda"
+        },
+        {
+            "app_name": "park4night",
+            "source": "torben"
+        },
+        {
+            "app_name": "komoot",
+            "source": "rushiranpise"
+        },
+        {
+            "app_name": "hevy",
+            "source": "heval"
+        },
+        {
+            "app_name": "geocaching",
+            "source": "noams"
+        },
+        {
+            "app_name": "nova",
+            "source": "dropped"
+        },
+        {
+            "app_name": "ticktick",
+            "source": "paresh"
+        },
+        {
+            "app_name": "crex",
+            "source": "paresh"
+        },
+        {
+            "app_name": "documentscanner",
+            "source": "paresh"
+        },
+        {
+            "app_name": "eyecon",
+            "source": "paresh"
+        },
+        {
+            "app_name": "fing",
+            "source": "paresh"
+        },
+        {
+            "app_name": "lumina",
+            "source": "paresh"
+        },
+        {
+            "app_name": "mark",
+            "source": "paresh"
+        },
+        {
+            "app_name": "starsense",
+            "source": "paresh"
+        },
+        {
+            "app_name": "prompter",
+            "source": "paresh"
+        },
+        {
+            "app_name": "macrodroid",
+            "source": "paresh"
+        },
+        {
+            "app_name": "alarmo",
+            "source": "paresh"
+        },
+        {
+            "app_name": "vn",
+            "source": "paresh"
+        },
+        {
+            "app_name": "splitwise",
+            "source": "burgers"
+        },
+        {
+            "app_name": "trakt",
+            "source": "pixelpusher"
+        },
+        {
+            "app_name": "letterboxd",
+            "source": "mvaishak"
+        },
+        {
+            "app_name": "kakaotalk",
+            "source": "ample-dev"
+        },
+        {
+            "app_name": "mladinska",
+            "source": "blazskufca"
+        },
+        {
+            "app_name": "myfitnesspal",
+            "source": "heval"
+        },
+        {
+            "app_name": "smart_launcher",
+            "source": "heval"
+        },
+        {
+            "app_name": "podcast",
+            "source": "waylo"
+        },
+        {
+            "app_name": "solid",
+            "source": "xtra"
+        },
+        {
+            "app_name": "wps-office",
+            "source": "ginarena"
+        },
+        {
+            "app_name": "pokecardex",
+            "source": "almewty"
+        },
+        {
+            "app_name": "gamehub",
+            "source": "liaralabs"
+        },
+        {
+            "app_name": "dialer",
+            "source": "taknok"
+        },
+        {
+            "app_name": "windscribe",
+            "source": "rushiranpise-dev"
+        },
+        {
+            "app_name": "x-new",
+            "source": "piko-dev"
+        },
+        {
+            "app_name": "gboard",
+            "source": "jasonwu1994"
+        },
+        {
+            "app_name": "google-maps",
+            "source": "bearinmindcat"
+        },
+        {
+            "app_name": "facebook",
+            "source": "hushfacebook"
+        },
+        {
+            "app_name": "discord",
+            "source": "venus"
+        },
+        {
+            "app_name": "twitch",
+            "source": "seythegamer"
+        },
+        {
+            "app_name": "tasker",
+            "source": "kinos"
+        },
+        {
+            "app_name": "kicker",
+            "source": "pyflat"
+        },
+        {
+            "app_name": "viber",
+            "source": "hxreborn"
+        },
+        {
+            "app_name": "proton-mail",
+            "source": "hxreborn"
+        },
+        {
+            "app_name": "truecaller",
+            "source": "heval"
+        },
+        {
+            "app_name": "fxfile",
+            "source": "heval"
+        },
+        {
+            "app_name": "mirinae",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "ventusky",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "xodo",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "meme",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "hellochinese",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "nomone",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "wallcraft",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "pandora",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "mimo",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "icon-packer",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "my-expenses",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "avocards",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "cake",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "eggbun",
+            "source": "Hoo"
+        },
+        {
+            "app_name": "capcut",
+            "source": "kveld"
+        },
+        {
+            "app_name": "ibispaint",
+            "source": "kveld"
+        }
+    ]
 }
