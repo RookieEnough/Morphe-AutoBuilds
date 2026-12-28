@@ -9,8 +9,8 @@
     },
     {
         "provider": "codeberg",
-        "user": "RookieZ",
-        "repo": "campus-android-lab",
+        "user": "hoodles",
+        "repo": "morphe-patches",
         "tag": "latest"
     }
 ]

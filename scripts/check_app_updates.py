@@ -593,6 +593,10 @@ def get_source_signature(source: str) -> str:
 # ---------------------------------------------------------------------------
 _recommended_version_cache: Dict[Tuple[str, str], str] = {}
 
+# Parsed patches-list.json documents, keyed by URL. A source can be shared by
+# dozens of apps, so each document is downloaded at most once per planner run.
+_patches_list_cache: Dict[str, Optional[dict]] = {}
+
 
 def _download_release_asset_json(asset_url: str) -> Optional[dict]:
     """Fetch a patch-list asset URL and parse it as JSON. Best-effort."""
@@ -605,6 +609,125 @@ def _download_release_asset_json(asset_url: str) -> Optional[dict]:
     except Exception as e:
         logging.info(f"  patch-list asset download/parse failed for {asset_url}: {e}")
         return None
+
+
+def _fetch_patches_list_doc(url: str) -> Optional[dict]:
+    """Fetch and cache a patches-list.json document by URL."""
+    if url in _patches_list_cache:
+        return _patches_list_cache[url]
+    doc = _download_release_asset_json(url)
+    if not isinstance(doc, dict):
+        doc = None
+    _patches_list_cache[url] = doc
+    return doc
+
+
+def _fetch_source_release(entry: dict) -> Optional[dict]:
+    """Resolve a source entry's release object for every supported provider.
+
+    GitHub releases go through the shared ``gh api`` cache used by the source
+    signature. Codeberg and GitLab use their public release endpoints. Returns
+    None on any failure; callers still fall back to the repo's default branch.
+    """
+    provider = (entry.get("provider") or "github").lower().strip()
+    tag = (entry.get("tag") or "latest").strip() or "latest"
+    try:
+        if provider == "github":
+            user = entry.get("user") or ""
+            repo = entry.get("repo") or ""
+            if not (user and repo):
+                return None
+            return _fetch_github_release_dict(user, repo, tag)
+
+        from urllib.parse import quote
+
+        if provider == "gitlab":
+            project = entry.get("project") or ""
+            if not project:
+                return None
+            encoded = quote(project, safe="")
+            if tag == "latest":
+                api = f"https://gitlab.com/api/v4/projects/{encoded}/releases/permalink/latest"
+            elif tag in ("", "dev", "prerelease"):
+                api = f"https://gitlab.com/api/v4/projects/{encoded}/releases"
+            else:
+                api = f"https://gitlab.com/api/v4/projects/{encoded}/releases/{quote(tag, safe='')}"
+            data = provider_utils.fetch_json(api)
+            if isinstance(data, list):
+                data = data[0] if data else None
+            return data if isinstance(data, dict) else None
+
+        if provider == "codeberg":
+            user = entry.get("user") or ""
+            repo = entry.get("repo") or ""
+            if not (user and repo):
+                return None
+            base = f"https://codeberg.org/api/v1/repos/{user}/{repo}/releases"
+            if tag == "latest":
+                api = f"{base}/latest"
+            elif tag in ("", "dev", "prerelease"):
+                api = base
+            else:
+                api = f"{base}/tags/{quote(tag, safe='')}"
+            data = provider_utils.fetch_json(api)
+            if isinstance(data, list):
+                if tag == "dev":
+                    data = [r for r in data if "dev" in (r.get("tag_name") or "").lower()]
+                elif tag == "prerelease":
+                    data = [r for r in data if r.get("prerelease")]
+                data = data[0] if data else None
+            return data if isinstance(data, dict) else None
+    except Exception as e:
+        logging.info(f"  release lookup failed for {provider} entry {entry}: {e}")
+    return None
+
+
+def _patch_list_urls(provider: str, entry: dict, release: Optional[dict]) -> List[str]:
+    """Candidate raw URLs for a repo's patches-list.json.
+
+    Most patch projects (MorpheApp, hoodles, etc.) commit patches-list.json to
+    the repository but only attach the compiled .mpp bundle to the release. The
+    planner can read the committed file to learn which app version the patches
+    target, without downloading or running the patching CLI.
+    """
+    from urllib.parse import quote
+
+    tag_name = ((release or {}).get("tag_name") or "").strip()
+    urls: List[str] = []
+    if provider == "github":
+        user, repo = entry.get("user") or "", entry.get("repo") or ""
+        if not (user and repo):
+            return []
+        if tag_name:
+            urls.append(
+                f"https://raw.githubusercontent.com/{user}/{repo}/"
+                f"{quote(tag_name, safe='')}/patches-list.json"
+            )
+        urls.append(f"https://raw.githubusercontent.com/{user}/{repo}/HEAD/patches-list.json")
+    elif provider == "codeberg":
+        user, repo = entry.get("user") or "", entry.get("repo") or ""
+        if not (user and repo):
+            return []
+        if tag_name:
+            urls.append(
+                f"https://codeberg.org/{user}/{repo}/raw/tag/"
+                f"{quote(tag_name, safe='')}/patches-list.json"
+            )
+        for branch in ("main", "master"):
+            urls.append(
+                f"https://codeberg.org/{user}/{repo}/raw/branch/{branch}/patches-list.json"
+            )
+    elif provider == "gitlab":
+        project = entry.get("project") or ""
+        if not project:
+            return []
+        if tag_name:
+            urls.append(
+                f"https://gitlab.com/{project}/-/raw/{quote(tag_name, safe='')}/patches-list.json"
+            )
+        for branch in ("main", "master"):
+            urls.append(f"https://gitlab.com/{project}/-/raw/{branch}/patches-list.json")
+    return urls
 
 
 def _pick_recommended_target(patches_json: dict, package_name: str) -> str:
@@ -661,9 +784,16 @@ def fetch_recommended_version(app_name: str, source: str) -> str:
     version) keeps planner and builder in agreement, so we never trigger a
     rebuild whose result is identical to the APK already shipped.
 
-    Best-effort: returns '' on any failure (no patches-list asset, parse error,
-    non-github source, etc.). In that case the caller falls back to the legacy
-    store-latest probe so we don't regress detection.
+    Looks first for a JSON asset attached to the release, then for the
+    patches-list.json committed in the patch repo at that release's tag (or the
+    default branch). Morphe ecosystem releases ship only the compiled .mpp, but
+    the generated patches-list.json is still in the repository, which lets the
+    planner see that the patches now target a newer app version (for example a
+    new YouTube release) without running the CLI.
+
+    Best-effort: returns '' on any failure (no patches-list, parse error, etc.).
+    In that case the caller falls back to the legacy store-latest probe so we
+    don't regress detection.
     """
     ckey = (app_name, source)
     if ckey in _recommended_version_cache:
@@ -681,10 +811,8 @@ def fetch_recommended_version(app_name: str, source: str) -> str:
                 src_file = f
                 break
 
-    # Only github sources expose a downloadable patches-list asset we can parse
-    # here. Bundle sources already get a content-based signature; their
-    # recommended version is whatever the bundle pins, so we leave them to the
-    # store-latest fallback. GitLab/Codeberg likewise fall through.
+    # Bundle sources already get a content-based signature; their recommended
+    # version is whatever the bundle pins, so they fall through.
     if package and src_file.exists():
         try:
             with src_file.open("r", encoding="utf-8") as f:
@@ -696,33 +824,56 @@ def fetch_recommended_version(app_name: str, source: str) -> str:
             for entry in src_data:
                 if not isinstance(entry, dict):
                     continue
-                if (entry.get("provider") or "github").lower() != "github":
+                provider = (entry.get("provider") or "github").lower().strip()
+                if provider not in ("github", "gitlab", "codeberg"):
+                    continue
+                if _is_tool_entry(entry):
+                    # The patching CLI is not a patch bundle.
                     continue
                 user = entry.get("user")
                 repo = entry.get("repo")
-                if not (user and repo):
+                if provider == "gitlab":
+                    if not entry.get("project"):
+                        continue
+                elif not (user and repo):
                     continue
+
                 # Reuse the SAME cached release the signature uses -> one API
                 # call per repo, and signature/version never disagree.
-                rel = _fetch_github_release_dict(user, repo, entry.get("tag", "latest"))
-                if not rel:
-                    continue
-                # The patches asset: .json (human/machine list) or .mpp/.jar.
-                # We only parse the .json form; .mpp/.jar are opaque here.
-                patch_asset_url = ""
-                for a in rel.get("assets") or []:
+                rel = _fetch_source_release(entry)
+
+                # First prefer a JSON asset attached to the release itself.
+                for a in (rel or {}).get("assets") or []:
                     if not isinstance(a, dict):
                         continue
                     name = (a.get("name") or "").lower()
-                    if name.endswith(".json") and ("patch" in name or "list" in name):
-                        patch_asset_url = a.get("browser_download_url") or ""
+                    if not (name.endswith(".json") and ("patch" in name or "list" in name)):
+                        continue
+                    asset_url = (
+                        a.get("browser_download_url")
+                        or a.get("direct_asset_url")
+                        or a.get("url")
+                        or ""
+                    )
+                    if not asset_url:
+                        continue
+                    pj = _fetch_patches_list_doc(asset_url)
+                    if pj is not None:
+                        resolved = _pick_recommended_target(pj, package)
+                        if resolved:
+                            break
+                if resolved:
+                    break
+
+                # Then read patches-list.json from the repo at the release tag
+                # (or the default branch). Releases often ship only the .mpp.
+                for url in _patch_list_urls(provider, entry, rel):
+                    pj = _fetch_patches_list_doc(url)
+                    if pj is None:
+                        continue
+                    resolved = _pick_recommended_target(pj, package)
+                    if resolved:
                         break
-                if not patch_asset_url:
-                    continue
-                pj = _download_release_asset_json(patch_asset_url)
-                if pj is None:
-                    continue
-                resolved = _pick_recommended_target(pj, package)
                 if resolved:
                     break
 
@@ -1003,16 +1154,21 @@ def plan_incremental(full_matrix: List[dict], old_manifest: Optional[dict],
             # selection so the planner can only ever flag a rebuild whose result
             # would actually differ from the APK already shipped.
             #
-            # IMPORTANT: If the recommended probe returns empty (which happens
-            # for ALL Morphe-ecosystem sources — they publish .mpp binaries, not
-            # .json patch-lists), we do NOT fall back to the store's latest
-            # version.  The store's latest is NOT what the builder ships; the
-            # builder ships whatever `java -jar cli list-versions` recommends,
-            # which is embedded in the .mpp and cannot be read without the CLI.
-            # Falling back to the store's latest caused every app to be
-            # needlessly rebuilt every day (e.g. store says YouTube 21.x,
-            # builder ships 20.51.x, planner sees 21 > 20 → rebuild → builder
-            # builds 20.51 again → infinite loop).
+            # IMPORTANT: If the recommended probe returns empty (no
+            # patches-list JSON anywhere for the source), we do NOT fall back
+            # to the store's latest version.  The store's latest is NOT what
+            # the builder ships; the builder ships whatever
+            # `java -jar cli list-versions` recommends.  Falling back to the
+            # store's latest caused every app to be needlessly rebuilt every
+            # day (e.g. store says YouTube 21.x, builder ships 20.51.x,
+            # planner sees 21 > 20 → rebuild → builder builds 20.51 again →
+            # infinite loop).
+            #
+            # Morphe sources publish a compiled .mpp, but their repositories
+            # also commit patches-list.json. fetch_recommended_version() reads
+            # it from the release tag, so a patches release that adds support
+            # for a newer app version still triggers a rebuild even when the
+            # source signature itself has not changed since the last build.
             #
             # When the patch repo publishes a genuinely new release that adds
             # support for a newer app version, the SOURCE SIGNATURE changes

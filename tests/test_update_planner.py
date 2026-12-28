@@ -12,6 +12,8 @@ Run with: python tests/test_update_planner.py
 """
 
 import importlib.util
+import json
+import shutil
 import sys
 from pathlib import Path
 from unittest import mock
@@ -96,6 +98,91 @@ def test_patch_source_change_triggers_rebuild():
 def test_new_app_entry_triggers_rebuild():
     build, _, _ = _plan(_entry(apk="", built=""), store_latest="1.0", current_sig="sig-1")
     assert build == [{"app_name": "app", "source": "src"}]
+
+
+def _recommended_version_for(source_entries, patches_json, release, package="com.example.app"):
+    """Run fetch_recommended_version against a temp source definition."""
+    work = ROOT / ".planner-test-source"
+    shutil.rmtree(work, ignore_errors=True)
+    sources = work / "sources"
+    sources.mkdir(parents=True)
+    (sources / "test-source.json").write_text(
+        json.dumps(source_entries), encoding="utf-8"
+    )
+    seen_urls = []
+
+    def fake_fetch(url):
+        seen_urls.append(url)
+        return patches_json
+
+    planner._recommended_version_cache.clear()
+    planner._patches_list_cache.clear()
+    with mock.patch.object(planner, "SOURCES_DIR", sources), \
+         mock.patch.object(planner, "load_app_config",
+                           lambda app: ({"package": package}, "apkmirror")), \
+         mock.patch.object(planner, "_fetch_source_release", lambda entry: release), \
+         mock.patch.object(planner, "_fetch_patches_list_doc", fake_fetch):
+        try:
+            result = planner.fetch_recommended_version("app", "test-source")
+        finally:
+            planner._recommended_version_cache.clear()
+            planner._patches_list_cache.clear()
+            shutil.rmtree(work, ignore_errors=True)
+    return result, seen_urls
+
+
+def _patches_list_for(package, stable, experimental=()):
+    targets = [{"version": v, "isExperimental": False} for v in stable]
+    targets += [{"version": v, "isExperimental": True} for v in experimental]
+    return {
+        "patches": [
+            {
+                "compatiblePackages": [
+                    {"packageName": package, "targets": targets}
+                ]
+            }
+        ]
+    }
+
+
+def test_morphe_patches_list_is_read_from_the_release_tag():
+    entries = [
+        {"name": "morphe"},
+        {"user": "MorpheApp", "repo": "morphe-cli", "tag": "latest"},
+        {"user": "MorpheApp", "repo": "morphe-patches", "tag": "latest"},
+    ]
+    doc = _patches_list_for("com.example.app", ["21.23.492", "21.35.448"], ["21.50.0"])
+    release = {"tag_name": "v2.8.0", "assets": [{"name": "patches-2.8.0.mpp"}]}
+    result, urls = _recommended_version_for(entries, doc, release)
+    assert result == "21.35.448", result
+    assert any("MorpheApp/morphe-patches" in u and "/v2.8.0/" in u for u in urls), urls
+    assert all("morphe-cli" not in u for u in urls), urls
+
+
+def test_codeberg_patch_list_is_read_when_release_ships_only_mpp():
+    entries = [
+        {"name": "morphe-patches"},
+        {"provider": "codeberg", "user": "hoodles", "repo": "morphe-patches", "tag": "latest"},
+    ]
+    doc = _patches_list_for("com.example.app", ["1.21.0-release"])
+    release = {"tag_name": "v1.47.1", "assets": [{"name": "patches-1.47.1.mpp"}]}
+    result, urls = _recommended_version_for(entries, doc, release)
+    assert result == "1.21.0-release", result
+    assert any(
+        u == "https://codeberg.org/hoodles/morphe-patches/raw/tag/v1.47.1/patches-list.json"
+        for u in urls
+    ), urls
+
+
+def test_hoo_source_tracks_the_upstream_hoodles_codeberg_repo():
+    entries = json.loads((ROOT / "sources" / "Hoo.json").read_text(encoding="utf-8"))
+    patchers = [
+        e for e in entries
+        if e.get("provider") == "codeberg" and e.get("user") and e.get("repo")
+    ]
+    assert patchers == [
+        {"provider": "codeberg", "user": "hoodles", "repo": "morphe-patches", "tag": "latest"}
+    ], patchers
 
 
 def main():
