@@ -18,7 +18,7 @@ def get_app_versions():
                     'version': config.get('version', 'latest'),
                     'source': 'apkmirror'
                 }
-        except:
+        except Exception:
             pass
     
     # You can add apkpure and uptodown similarly

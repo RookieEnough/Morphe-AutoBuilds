@@ -42,7 +42,7 @@ def _get(url: str):
         # Check for Cloudflare challenge - use FlareSolverr
         try:
             text = response.text[:5000] if hasattr(response, 'text') else ""
-        except:
+        except Exception:
             text = ""
         if flaresolverr._is_cloudflare_challenge(response.status_code, text):
             logging.info(f"Uptodown Cloudflare challenge for {url}, trying FlareSolverr")
